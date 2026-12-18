@@ -57,12 +57,6 @@ def _walk_words(minutes: float) -> str:
     return "15 to 20 min walk"
 
 
-def _source_line(wishes: Wishes) -> str:
-    if wishes.model:
-        return f"Request understood by {wishes.model} in {wishes.seconds:.1f} s"
-    return "Request understood with keyword rules, no AI model used"
-
-
 def _numbers(count: int) -> str:
     numbers = [str(n) for n in range(1, count + 1)]
     return numbers[0] if count == 1 else ", ".join(numbers[:-1]) + " or " + numbers[-1]
@@ -72,7 +66,7 @@ def _label(display_name: str) -> str:
     return ", ".join(part.strip() for part in display_name.split(",")[:3])
 
 
-def _suggestion(session: dict, picks, prefs: dict, wishes: Wishes) -> str:
+def _suggestion(session: dict, picks, prefs: dict) -> str:
     lines = [f"Here are {len(picks)} dishes near {session['label']}:", ""]
     for number, pick in enumerate(picks, 1):
         place = session["places"][pick.place]
@@ -224,7 +218,7 @@ async def _reply(text: str, state: dict) -> str:
     session["seen"] += [p.place for p in picks]
     session["seen_dishes"] += [p.dish.name for p in picks]
     session["picked"] = False
-    return _suggestion(session, picks, prefs, wishes)
+    return _suggestion(session, picks, prefs)
 
 
 def _has_wishes(wishes: Wishes) -> bool:
