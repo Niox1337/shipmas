@@ -13,7 +13,7 @@ Agent 会从每次选择中学习，推荐会越来越准。
 - 按过敏原、素食或纯素、已知的营业时间过滤，再按偏好排序。
 - 过敏原只能筛查麸质、乳制品、蛋、坚果、花生、大豆、鱼、贝类和芝麻，其他的会提示用户询问餐厅。
 - 从选择、换一批和抱怨中学习偏好。`my taste` 查看偏好，`forget me` 删除全部数据。
-- 用 Nebius Token Factory 上的开源模型理解用户要求，并显示模型名和实测耗时。没有配置模型或模型出错时，改用关键词规则并如实说明。Nebius 调用还没有用真实的 key 测试过。
+- 用 DeepSeek 或 Nebius Token Factory 上的模型理解用户要求。没有配置模型或模型出错时，改用关键词规则。DeepSeek 已用真实的 key 测试过，Nebius 还没有。
 - 还没有评分、忙碌程度、天气和餐后打分。
 
 ### 运行
@@ -45,7 +45,7 @@ uv run --env-file .env blind-bite
 ### 数据去向
 
 - 用户给出的地址会发给 OpenStreetMap 的 Nominatim 和 Overpass 服务。
-- 配置模型后，用户消息的原文会发给 Nebius，餐厅信息不会。
+- 配置模型后，用户消息的原文会发给 DeepSeek 或 Nebius，餐厅信息不会。
 - 配置用户计数后，用户标识经过哈希再发给比赛平台。
 - 偏好、过敏信息和最近一次搜索保存在运行 Agent 的机器上。
 
@@ -141,7 +141,7 @@ flowchart LR
 ### 技术选型
 
 - **Agent**：Python 3.12+ 和 [uAgents](https://uagents.fetch.ai/docs)
-- **大模型**：[Nebius Token Factory](https://tokenfactory.nebius.com) 上的开源模型，用于理解用户要求
+- **大模型**：[DeepSeek](https://api-docs.deepseek.com) 或 [Nebius Token Factory](https://tokenfactory.nebius.com) 上的模型，用于理解用户要求。填了 `DEEPSEEK_API_KEY` 就用 DeepSeek
 - **排序**：普通 Python 代码，方便测试，也能解释推荐理由
 - **存储**：v1 使用 uAgents 自带的本地存储
 
