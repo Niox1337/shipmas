@@ -1,7 +1,7 @@
 import re
 from dataclasses import dataclass
 
-from dishes import CUISINES, Dish, canonical
+from .dishes import CUISINES, Dish, canonical
 
 DEFAULT_WEIGHTS = {
     "cuisine": 1.5,

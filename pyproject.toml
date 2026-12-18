@@ -1,8 +1,17 @@
 [project]
-name = "shipmas"
+name = "blind-bite"
 version = "0.1.0"
+description = "An ASI:One agent that suggests dishes nearby and reveals the restaurant after the pick"
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "opening-hours-py>=2.1.6",
     "uagents>=0.27.0",
 ]
+
+[project.scripts]
+blind-bite = "blind_bite.agent:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14"]
+build-backend = "uv_build"

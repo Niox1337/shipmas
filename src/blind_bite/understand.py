@@ -6,7 +6,7 @@ import time
 import urllib.request
 from dataclasses import dataclass, field
 
-from dishes import CUISINES, canonical
+from .dishes import CUISINES, canonical
 
 CHAT_URL = "https://api.tokenfactory.nebius.com/v1/chat/completions"
 MODEL_TIMEOUT = 6

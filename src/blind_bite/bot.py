@@ -2,8 +2,8 @@ import asyncio
 import re
 import urllib.parse
 
-import places as osm
-from recommend import (
+from . import places as osm
+from .recommend import (
     choose,
     describe_taste,
     learn_complaints,
@@ -13,7 +13,7 @@ from recommend import (
     save_preferences,
     unchecked_diets,
 )
-from understand import ALLERGENS, Wishes, keywords, understand
+from .understand import ALLERGENS, Wishes, keywords, understand
 
 DEADLINE_SECONDS = 14
 MAX_PLACES = 100

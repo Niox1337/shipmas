@@ -10,8 +10,8 @@ from uagents_core.contrib.protocols.chat import (
     chat_protocol_spec,
 )
 
-import bot
-from fetch_users_ping import track_shipmas_user
+from . import bot
+from .fetch_users_ping import track_shipmas_user
 
 agent = Agent(name="blind-bite", seed=os.environ["AGENT_SEED"], port=8001, mailbox=True)
 chat = Protocol(spec=chat_protocol_spec)
@@ -61,5 +61,6 @@ async def on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
 
 agent.include(chat, publish_manifest=True)
 
-if __name__ == "__main__":
+
+def main() -> None:
     agent.run()

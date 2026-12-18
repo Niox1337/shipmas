@@ -25,10 +25,12 @@ cp .env.example .env
 ```
 
 ```bash
-uv run --env-file .env agent.py
+uv run --env-file .env blind-bite
 ```
 
 ### 代码结构
+
+代码在 `src/blind_bite/` 下，`railway.json` 是 Railway 的部署配置。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -138,7 +140,7 @@ flowchart LR
 
 ### 技术选型
 
-- **Agent**：Python 3.10+ 和 [uAgents](https://uagents.fetch.ai/docs)
+- **Agent**：Python 3.12+ 和 [uAgents](https://uagents.fetch.ai/docs)
 - **大模型**：[Nebius Token Factory](https://tokenfactory.nebius.com) 上的开源模型，用于理解用户要求
 - **排序**：普通 Python 代码，方便测试，也能解释推荐理由
 - **存储**：v1 使用 uAgents 自带的本地存储
