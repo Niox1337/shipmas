@@ -10,10 +10,11 @@ class Dish:
     light: bool
     diet: frozenset
     allergens: frozenset
+    pork: bool = False
 
 
 def _dish(name, price, traits="", diet="", allergens=""):
-    """Build a dish from compact strings: traits use w, s, l and diet is vegetarian or vegan."""
+    """Build a dish from compact strings: traits use w, s, l and p (pork), diet is vegetarian or vegan."""
     diets = {"vegetarian": {"vegetarian"}, "vegan": {"vegetarian", "vegan"}}.get(diet, set())
     return Dish(
         name,
@@ -23,30 +24,31 @@ def _dish(name, price, traits="", diet="", allergens=""):
         "l" in traits,
         frozenset(diets),
         frozenset(allergens.split()),
+        "p" in traits,
     )
 
 
 CUISINES = {
     "italian": [
-        _dish("Spaghetti carbonara", 2, "w", "", "gluten egg dairy"),
+        _dish("Spaghetti carbonara", 2, "wp", "", "gluten egg dairy"),
         _dish("Beef lasagne", 2, "w", "", "gluten egg dairy"),
         _dish("Mushroom risotto", 2, "w", "vegetarian", "dairy"),
         _dish("Penne arrabbiata", 1, "ws", "vegan", "gluten"),
     ],
     "pizza": [
         _dish("Margherita pizza", 1, "w", "vegetarian", "gluten dairy"),
-        _dish("Pepperoni pizza", 2, "ws", "", "gluten dairy"),
+        _dish("Pepperoni pizza", 2, "wsp", "", "gluten dairy"),
         _dish("Vegetable pizza", 2, "w", "vegetarian", "gluten dairy"),
     ],
     "japanese": [
         _dish("Chicken katsu curry", 2, "w", "", "gluten egg soy"),
         _dish("Salmon teriyaki rice bowl", 2, "w", "", "fish soy gluten sesame"),
         _dish("Tempura udon", 2, "w", "", "gluten egg soy fish shellfish"),
-        _dish("Pork gyoza", 1, "w", "", "gluten soy sesame"),
+        _dish("Pork gyoza", 1, "wp", "", "gluten soy sesame"),
     ],
     "ramen": [
-        _dish("Tonkotsu ramen", 2, "w", "", "gluten egg soy sesame fish"),
-        _dish("Spicy miso ramen", 2, "ws", "", "gluten egg soy sesame fish"),
+        _dish("Tonkotsu ramen", 2, "wp", "", "gluten egg soy sesame fish"),
+        _dish("Spicy miso ramen", 2, "wsp", "", "gluten egg soy sesame fish"),
         _dish("Vegetable ramen", 2, "w", "vegetarian", "gluten soy sesame egg"),
     ],
     "sushi": [
@@ -58,11 +60,11 @@ CUISINES = {
         _dish("Kung pao chicken", 2, "ws", "", "peanut soy gluten sesame"),
         _dish("Sweet and sour chicken", 2, "w", "", "gluten egg soy"),
         _dish("Egg fried rice", 1, "w", "vegetarian", "egg soy gluten sesame"),
-        _dish("Mapo tofu", 2, "ws", "", "soy gluten sesame"),
+        _dish("Mapo tofu", 2, "wsp", "", "soy gluten sesame"),
     ],
     "cantonese": [
         _dish("Roast duck with rice", 2, "w", "", "soy gluten sesame"),
-        _dish("Wonton noodle soup", 2, "wl", "", "gluten shellfish egg soy sesame"),
+        _dish("Wonton noodle soup", 2, "wlp", "", "gluten shellfish egg soy sesame"),
         _dish("Beef chow fun", 2, "w", "", "gluten soy sesame"),
         _dish("Steamed fish with ginger", 3, "wl", "", "fish soy gluten sesame"),
     ],
@@ -82,14 +84,14 @@ CUISINES = {
     "korean": [
         _dish("Bibimbap", 2, "w", "", "egg soy sesame gluten"),
         _dish("Korean fried chicken", 2, "ws", "", "gluten soy sesame egg"),
-        _dish("Kimchi stew", 2, "ws", "", "fish shellfish soy gluten sesame"),
+        _dish("Kimchi stew", 2, "wsp", "", "fish shellfish soy gluten sesame"),
         _dish("Japchae noodles", 2, "w", "", "soy sesame gluten egg"),
     ],
     "vietnamese": [
         _dish("Beef pho", 2, "wl", "", "fish soy gluten"),
-        _dish("Banh mi", 1, "", "", "gluten egg fish soy sesame"),
-        _dish("Fresh summer rolls", 1, "l", "", "shellfish peanut fish soy"),
-        _dish("Grilled pork vermicelli bowl", 2, "l", "", "fish peanut soy"),
+        _dish("Banh mi", 1, "p", "", "gluten egg fish soy sesame"),
+        _dish("Fresh summer rolls", 1, "lp", "", "shellfish peanut fish soy"),
+        _dish("Grilled pork vermicelli bowl", 2, "lp", "", "fish peanut soy"),
     ],
     "burger": [
         _dish("Cheeseburger", 2, "w", "", "gluten dairy egg sesame"),
@@ -132,22 +134,22 @@ CUISINES = {
         _dish("Fish tacos", 2, "w", "", "fish gluten dairy egg"),
     ],
     "french": [
-        _dish("French onion soup", 2, "w", "vegetarian", "gluten dairy"),
-        _dish("Croque monsieur", 2, "w", "", "gluten dairy egg"),
+        _dish("French onion soup", 2, "w", "", "gluten dairy"),
+        _dish("Croque monsieur", 2, "wp", "", "gluten dairy egg"),
         _dish("Steak frites", 3, "w", "", "dairy"),
         _dish("Ratatouille", 2, "wl", "vegan", ""),
     ],
     "spanish": [
         _dish("Patatas bravas", 1, "ws", "vegetarian", "egg"),
         _dish("Spanish omelette", 1, "w", "vegetarian", "egg"),
-        _dish("Seafood paella", 3, "w", "", "fish shellfish"),
+        _dish("Seafood paella", 3, "wp", "", "fish shellfish"),
         _dish("Garlic prawns", 2, "ws", "", "shellfish"),
     ],
     "british": [
         _dish("Sunday roast", 3, "w", "", "gluten dairy egg"),
         _dish("Shepherd's pie", 2, "w", "", "dairy gluten"),
-        _dish("Sausage and mash", 2, "w", "", "gluten dairy"),
-        _dish("Full English breakfast", 2, "w", "", "gluten egg dairy soy"),
+        _dish("Sausage and mash", 2, "wp", "", "gluten dairy"),
+        _dish("Full English breakfast", 2, "wp", "", "gluten egg dairy soy"),
     ],
     "fish_and_chips": [
         _dish("Battered cod and chips", 2, "w", "", "fish gluten"),
@@ -157,14 +159,14 @@ CUISINES = {
     ],
     "steak_house": [
         _dish("Ribeye steak and chips", 3, "w", "", "dairy"),
-        _dish("Chicken Caesar salad", 2, "l", "", "gluten dairy egg fish"),
-        _dish("BBQ ribs", 3, "w", "", "soy gluten"),
+        _dish("Chicken Caesar salad", 2, "lp", "", "gluten dairy egg fish"),
+        _dish("BBQ ribs", 3, "wp", "", "soy gluten"),
     ],
     "american": [
         _dish("Mac and cheese", 2, "w", "vegetarian", "gluten dairy"),
         _dish("Pancakes with maple syrup", 2, "w", "vegetarian", "gluten dairy egg"),
-        _dish("Hot dog", 1, "w", "", "gluten"),
-        _dish("Club sandwich", 2, "", "", "gluten egg dairy"),
+        _dish("Hot dog", 1, "wp", "", "gluten"),
+        _dish("Club sandwich", 2, "p", "", "gluten egg dairy"),
     ],
     "coffee_shop": [
         _dish("Avocado toast with egg", 2, "l", "vegetarian", "gluten egg"),
@@ -177,6 +179,60 @@ CUISINES = {
         _dish("Moussaka", 2, "w", "", "dairy gluten egg"),
         _dish("Greek salad", 1, "l", "vegetarian", "dairy"),
         _dish("Spinach and feta pie", 1, "w", "vegetarian", "gluten dairy egg"),
+    ],
+    "seafood": [
+        _dish("Fish pie", 2, "w", "", "fish shellfish dairy gluten egg"),
+        _dish("Calamari and chips", 2, "w", "", "shellfish gluten egg"),
+        _dish("Prawn linguine", 2, "w", "", "shellfish gluten dairy"),
+        _dish("Moules frites", 3, "w", "", "shellfish dairy"),
+    ],
+    "caribbean": [
+        _dish("Jerk chicken with rice and peas", 2, "ws", "", "soy gluten"),
+        _dish("Curry goat with roti", 2, "ws", "", "gluten"),
+        _dish("Rice and peas with fried plantain", 1, "w", "vegan", ""),
+        _dish("Beef patty and coco bread", 1, "w", "", "gluten egg dairy soy"),
+    ],
+    "portuguese": [
+        _dish("Piri-piri chicken and chips", 2, "ws", "", ""),
+        _dish("Bacalhau a bras", 2, "w", "", "fish egg"),
+        _dish("Caldo verde soup", 1, "wlp", "", ""),
+        _dish("Prego steak roll", 1, "w", "", "gluten"),
+    ],
+    "persian": [
+        _dish("Chelo kebab koobideh", 2, "w", "", "dairy"),
+        _dish("Joojeh chicken kebab with rice", 2, "w", "", "dairy"),
+        _dish("Ghormeh sabzi stew", 2, "w", "", ""),
+        _dish("Kashk-e bademjan aubergine dip", 1, "", "vegetarian", "dairy gluten nuts"),
+    ],
+    "polish": [
+        _dish("Pierogi ruskie", 2, "w", "vegetarian", "gluten egg dairy"),
+        _dish("Bigos hunter's stew", 2, "wp", "", ""),
+        _dish("Zurek soup with sausage and egg", 1, "wp", "", "gluten egg dairy"),
+        _dish("Schnitzel with potatoes", 2, "wp", "", "gluten egg dairy"),
+    ],
+    "nepalese": [
+        _dish("Chicken momo dumplings", 1, "w", "", "gluten soy sesame"),
+        _dish("Dal bhat set", 2, "w", "vegetarian", "dairy"),
+        _dish("Thukpa noodle soup", 2, "wsl", "", "gluten soy"),
+        _dish("Vegetable chowmein", 1, "w", "vegetarian", "gluten soy egg sesame"),
+    ],
+    "malaysian": [
+        _dish("Nasi goreng", 2, "ws", "", "egg shellfish soy gluten"),
+        _dish("Chicken satay with peanut sauce", 2, "w", "", "peanut soy gluten"),
+        _dish("Laksa", 2, "wsl", "", "shellfish fish gluten egg soy nuts"),
+        _dish("Roti canai with curry sauce", 1, "w", "", "gluten dairy egg"),
+    ],
+    "vegan": [
+        _dish("Vegan burger with chips", 2, "w", "vegan", "gluten soy sesame"),
+        _dish("Buddha bowl with tahini", 2, "l", "vegan", "sesame soy"),
+        _dish("Chickpea and coconut curry", 2, "ws", "vegan", ""),
+        _dish("Vegan katsu curry", 2, "w", "vegan", "gluten soy"),
+    ],
+    "vegetarian": [
+        _dish("Halloumi and falafel wrap", 1, "", "vegetarian", "gluten dairy sesame"),
+        _dish("Vegetable lasagne", 2, "w", "vegetarian", "gluten egg dairy"),
+        _dish("Mushroom stroganoff with rice", 2, "w", "vegetarian", "dairy"),
+        _dish("Vegetable stir-fry noodles", 1, "w", "vegetarian", "gluten soy sesame egg"),
     ],
 }
 
@@ -198,6 +254,15 @@ ALIASES = {
     "sandwiches": "sandwich",
     "fish_and_chip": "fish_and_chips",
     "burgers": "burger",
+    "pakistani": "indian",
+    "bangladeshi": "indian",
+    "jamaican": "caribbean",
+    "nepali": "nepalese",
+    "himalayan": "nepalese",
+    "iranian": "persian",
+    "indonesian": "malaysian",
+    "brunch": "coffee_shop",
+    "cafe": "coffee_shop",
 }
 
 

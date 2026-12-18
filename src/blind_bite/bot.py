@@ -99,18 +99,32 @@ def _suggestion(session: dict, picks, prefs: dict) -> str:
     return "\n".join(lines)
 
 
+def _map_links(place: dict, origin) -> list[str]:
+    """Links to the place on a map and, when the start is known, walking directions to it."""
+    here = f"{place['lat']:.6f},{place['lon']:.6f}"
+    lines = [
+        "Map: https://www.google.com/maps/search/"
+        f"{urllib.parse.quote(place['name'], safe='')}/@{here},18z"
+    ]
+    if origin:
+        start = f"{origin[0]:.6f},{origin[1]:.6f}"
+        lines.append(
+            "Walking directions: https://www.google.com/maps/dir/?api=1"
+            f"&origin={start}&destination={here}&travelmode=walking"
+        )
+    return lines
+
+
 def _reveal(session: dict, index: int) -> str:
     shown = session["shown"][index]
     place = session["places"][shown["place"]]
-    link = (
-        "https://www.google.com/maps/search/"
-        f"{urllib.parse.quote(place['name'])}/@{place['lat']:.6f},{place['lon']:.6f},18z"
-    )
     lines = [f"Your {shown['dish'].lower()} is from {place['name']}."]
     if place["address"]:
         lines.append(f"Address: {place['address']}")
+    minutes = max(1, round(place["walk_minutes"]))
+    lines.append(f"About {minutes} min walk from {session['label']}.")
     lines += [
-        f"Map: {link}",
+        "\n".join(_map_links(place, session.get("origin"))),
         "The dish is typical for this kind of place, so please check the menu and ask about allergens.",
         'Want something else? Say "more" or send a new address.',
     ]
@@ -142,6 +156,7 @@ async def _new_session(address: str, wishes: Wishes) -> dict | str:
     return {
         "address": address,
         "label": _label(name),
+        "origin": [lat, lon],
         "places": pool[:MAX_PLACES],
         "seen": [],
         "seen_dishes": [],

@@ -5,12 +5,12 @@ import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from opening_hours import OpeningHours, State
 
-USER_AGENT = "food-recommendation-agent/0.1"
+USER_AGENT = "blind-bite/0.1 (https://github.com/Niox1337/shipmas)"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 OVERPASS = (
     "https://overpass.kumi.systems/api/interpreter",
@@ -22,6 +22,8 @@ DETOUR_FACTOR = 1.3
 OVERPASS_BUDGET_S = 9
 OVERPASS_TIMEOUT_S = 7
 RETRY_PAUSE_S = 0.7
+MEAL_MINUTES = 45
+YES_TAGS = {"yes", "only"}
 
 
 class LookupFailed(Exception):
@@ -95,18 +97,36 @@ def _first_overpass(query: str) -> list:
     raise LookupFailed("restaurant lookup failed")
 
 
-def _open_now(hours: str | None, lat: float, lon: float) -> bool | None:
+def _open_for_meal(
+    hours: str | None, lat: float, lon: float, walk_minutes: float, now: datetime | None = None
+) -> bool | None:
+    """True if the place is open when the person arrives and stays open for a meal.
+
+    False means it is closed on arrival or closes before they could finish eating.
+    None means the opening hours are missing or cannot be read.
+    """
     if not hours:
         return None
+    arrival = (now or datetime.now(ZoneInfo("UTC"))) + timedelta(minutes=walk_minutes)
     try:
-        state, _ = OpeningHours(hours, coords=(lat, lon)).state(datetime.now(ZoneInfo("UTC")))
+        opening = OpeningHours(hours, coords=(lat, lon))
+        state, _ = opening.state(arrival)
+        if state == State.CLOSED:
+            return False
+        if state != State.OPEN:
+            return None
+        change = opening.next_change(arrival)
     except Exception:
         return None
-    if state == State.OPEN:
-        return True
-    if state == State.CLOSED:
-        return False
-    return None
+    return not (change is not None and change < arrival + timedelta(minutes=MEAL_MINUTES))
+
+
+def _halal(tags: dict) -> bool | None:
+    """True or False when OSM says so, None when the place has no diet:halal tag."""
+    value = (tags.get("diet:halal") or "").strip().lower()
+    if not value:
+        return None
+    return value in YES_TAGS
 
 
 def _address(tags: dict) -> str | None:
@@ -132,6 +152,7 @@ def nearby(lat: float, lon: float) -> list[dict]:
         if "lat" not in center or "lon" not in center:
             continue
         plat, plon = float(center["lat"]), float(center["lon"])
+        walk_minutes = _distance_m(lat, lon, plat, plon) * DETOUR_FACTOR / WALK_M_PER_MIN
         cuisines = [c.strip().lower() for c in tags.get("cuisine", "").split(";")]
         places.append(
             {
@@ -139,11 +160,10 @@ def nearby(lat: float, lon: float) -> list[dict]:
                 "cuisines": [c for c in cuisines if c],
                 "lat": plat,
                 "lon": plon,
-                "walk_minutes": _distance_m(lat, lon, plat, plon)
-                * DETOUR_FACTOR
-                / WALK_M_PER_MIN,
+                "walk_minutes": walk_minutes,
                 "address": _address(tags),
-                "open": _open_now(tags.get("opening_hours"), plat, plon),
+                "open": _open_for_meal(tags.get("opening_hours"), plat, plon, walk_minutes),
+                "halal": _halal(tags),
             }
         )
     return places
