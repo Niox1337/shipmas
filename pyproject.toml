@@ -1,0 +1,8 @@
+[project]
+name = "shipmas"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "opening-hours-py>=2.1.6",
+    "uagents>=0.27.0",
+]
