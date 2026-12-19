@@ -1,5 +1,7 @@
+import difflib
 import json
 import math
+import re
 import threading
 import time
 import urllib.parse
@@ -26,6 +28,17 @@ MEAL_MINUTES = 45
 YES_TAGS = {"yes", "only"}
 NOMINATIM_INTERVAL_S = 1.0
 CACHE_SIZE = 500
+FSA = "https://api.ratings.food.gov.uk/Establishments"
+FSA_METRES = 120
+FSA_PAGE = 100
+FSA_TIMEOUT_S = 4
+FSA_MIN_SCORE = 0.88
+FSA_RATINGS = {"0", "1", "2", "3", "4", "5"}
+NAME_STOP = {
+    "the", "a", "an", "and", "ltd", "limited", "uk", "restaurant", "restaurants",
+    "cafe", "bar", "kitchen", "london", "co", "company", "shop", "takeaway", "barbecue",
+}
+NAME_CLEAN = re.compile(r"[^a-z0-9 ]+")
 
 _nominatim_lock = threading.Lock()
 _nominatim_next = 0.0
@@ -253,3 +266,74 @@ def nearby(lat: float, lon: float) -> list[dict]:
             }
         )
     return places
+
+
+def _name_tokens(name: str) -> tuple:
+    """The name without the words that do not tell two businesses apart."""
+    text = name.lower().replace("&", " and ").replace("'", "").replace("\u2019", "")
+    text = NAME_CLEAN.sub(" ", text)
+    return tuple(word for word in text.split() if word and word not in NAME_STOP)
+
+
+def _name_score(one: str, other: str) -> float:
+    """How sure the two names are the same business, from 0 to 1."""
+    first, second = _name_tokens(one), _name_tokens(other)
+    if not first or not second:
+        return 0.0
+    if first == second:
+        return 1.0
+    shorter, longer = (
+        (first, second) if len(" ".join(first)) <= len(" ".join(second)) else (second, first)
+    )
+    short, long = " ".join(shorter), " ".join(longer)
+    if len(short) >= 4 and all(word in longer for word in shorter):
+        return 0.92
+    return difflib.SequenceMatcher(None, short, long).ratio()
+
+
+def _hygiene_rows(lat: float, lon: float) -> list:
+    """Food businesses near a point, nearest first, from the Food Standards Agency."""
+    query = urllib.parse.urlencode(
+        {"longitude": lon, "latitude": lat, "sortOptionKey": "distance", "pageSize": FSA_PAGE}
+    )
+    req = urllib.request.Request(f"{FSA}?{query}")
+    req.add_header("accept", "application/json")
+    req.add_header("x-api-version", "2")
+    data = _fetch_json(req, FSA_TIMEOUT_S)
+    rows = data.get("establishments") if isinstance(data, dict) else None
+    return rows if isinstance(rows, list) else []
+
+
+def _best_hygiene(name: str, lat: float, lon: float, rows) -> dict | None:
+    """The rating of the row that is certainly this place, or None when none is."""
+    best, best_score = None, 0.0
+    for row in rows or ():
+        geo = row.get("geocode") or {}
+        try:
+            metres = _distance_m(lat, lon, float(geo["latitude"]), float(geo["longitude"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if metres > FSA_METRES:
+            continue
+        score = _name_score(name, str(row.get("BusinessName") or ""))
+        if score > best_score:
+            best, best_score = row, score
+    if best is None or best_score < FSA_MIN_SCORE:
+        return None
+    rating = str(best.get("RatingValue") or "").strip()
+    if rating not in FSA_RATINGS:
+        return None
+    return {"rating": int(rating), "date": str(best.get("RatingDate") or "")[:10]}
+
+
+@lru_cache(CACHE_SIZE)
+def hygiene(name: str, lat: float, lon: float) -> dict | None:
+    """Food hygiene rating of one restaurant, or None when it cannot be matched.
+
+    Only 0 to 5 counts. Scotland reports pass or fail instead, so those places show nothing.
+    """
+    try:
+        rows = _hygiene_rows(lat, lon)
+    except Exception:
+        return None
+    return _best_hygiene(name, lat, lon, rows)

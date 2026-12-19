@@ -2,6 +2,7 @@ import asyncio
 import re
 import time
 import urllib.parse
+from datetime import datetime
 
 from . import edits
 from . import places as osm
@@ -171,7 +172,20 @@ def _map_links(place: dict, origin) -> list[str]:
     return lines
 
 
-def _reveal(session: dict, index: int, rate_hint: bool = False) -> str:
+def _hygiene_line(info: dict | None) -> str:
+    """The official hygiene rating in one sentence, or nothing when there is none."""
+    if not info:
+        return ""
+    when = ""
+    try:
+        day = datetime.strptime(str(info["date"]), "%Y-%m-%d")
+        when = f", inspected {day.day} {day.strftime('%B %Y')}"
+    except (KeyError, TypeError, ValueError):
+        pass
+    return f"Hygiene rating: {info['rating']} out of 5{when} (Food Standards Agency)."
+
+
+def _reveal(session: dict, index: int, rate_hint: bool = False, hygiene: dict | None = None) -> str:
     shown = session["shown"][index]
     place = session["places"][shown["place"]]
     lines = [f"Your {shown['dish'].lower()} is from {place['name']}."]
@@ -179,6 +193,8 @@ def _reveal(session: dict, index: int, rate_hint: bool = False) -> str:
         lines.append(f"Address: {place['address']}")
     minutes = max(1, round(place["walk_minutes"]))
     lines.append(f"About {minutes} min walk from {session['label']}.")
+    if rated := _hygiene_line(hygiene):
+        lines.append(rated)
     lines += [
         *_map_links(place, session.get("origin")),
         "The dish is typical for this kind of place, so please check the menu and ask about allergens.",
@@ -316,7 +332,12 @@ async def _reply(text: str, state: dict, notify) -> str:
         if first:
             learn_pick(prefs, session["shown"], index - 1, now)
             session["picked"] = True
-        return _reveal(session, index - 1, first)
+        where = session["places"][session["shown"][index - 1]["place"]]
+        try:
+            rating = await asyncio.to_thread(osm.hygiene, where["name"], where["lat"], where["lon"])
+        except Exception:
+            rating = None
+        return _reveal(session, index - 1, first, rating)
 
     is_more = bool(MORE.match(low))
     wishes = keywords(text) if is_more else await understand(text)

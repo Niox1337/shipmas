@@ -14,7 +14,7 @@ I'm at Covent Garden, London. Something warm, not too expensive
 
 - Finds restaurants within a short walk of any address, using live OpenStreetMap data.
 - Understands free text such as "anything but sushi" or "I've got a cold and want something soothing".
-- Hides the restaurant until you pick, then shows its name, address, walking time, a map link and walking directions.
+- Hides the restaurant until you pick, then shows its name, address, walking time, its official food hygiene rating when one can be matched, a map link and walking directions.
 - Filters out places that are closed or close before you could finish a meal, dishes that break a vegetarian, vegan or halal diet, and dishes that typically contain your allergens.
 - Says why it suggests each dish, without giving the restaurant away.
 - Learns your taste, and shows or deletes it whenever you ask.
@@ -46,7 +46,8 @@ I'm at Covent Garden, London. Something warm, not too expensive
 - It knows 174 typical dishes from 44 cuisines, and maps 94 map cuisine tags onto them. A place whose tag is still unmapped, such as `international` or `regional`, is skipped.
 - Lupin is modelled, but no dish in the set normally contains it, so a lupin allergy only adds the warning to ask the restaurant.
 - Many places on OpenStreetMap have no opening hours. Those places stay in the list, and one line under it says the hours are missing rather than repeating it on every dish.
-- There are no ratings, busyness or weather data yet.
+- Hygiene ratings come from the Food Standards Agency, are only shown when a place is matched by name within 120 m, and cover England, Wales and Northern Ireland. Scotland reports pass or fail instead, so it shows nothing. In central London about two places in three can be matched.
+- There are no user ratings, busyness or weather data. None of them has a free and lawful source we can use.
 
 ## How the ranking works
 
@@ -91,7 +92,7 @@ flowchart LR
 | `agent.py` | Connects to ASI:One and stores the state of each user |
 | `bot.py` | Conversation flow and replies |
 | `understand.py` | Turns a message into wishes, with a language model or keyword rules |
-| `places.py` | Looks up addresses and nearby restaurants |
+| `places.py` | Looks up addresses, nearby restaurants and their hygiene ratings |
 | `dishes.py` | Typical dishes and their allergens per cuisine |
 | `recommend.py` | Filters, ranking and learning |
 | `edits.py` | Rules for removing single preferences and saving places |
@@ -131,12 +132,13 @@ Only one copy may run with the same `AGENT_SEED`. The live agent runs on Railway
 ## Where data goes
 
 - The address goes to OpenStreetMap's Nominatim, and its coordinates to Overpass. When Overpass does not answer within 5 seconds, Nominatim also supplies the restaurants.
+- When a restaurant is revealed, its name and coordinates go to the Food Standards Agency's food hygiene rating API, which needs no key and covers only the UK. The rating is cached in memory for the life of the process.
 - Nominatim's [usage policy](https://operations.osmfoundation.org/policies/nominatim/) allows at most one request per second for the whole app and requires caching and attribution. The code follows it.
 - With a model key, the text of messages goes to DeepSeek or Nebius. Restaurant data does not.
 - With the user counter on, a hashed user ID goes to the hackathon platform.
 - Taste, allergies, recent meals, the last address and any saved home or work address are stored where the agent runs. `forget me` deletes them.
 
-Place data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
+Place data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Food hygiene ratings © Food Standards Agency, published under the [Open Government Licence](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 
 ## Status
 
@@ -146,13 +148,13 @@ Place data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contribut
 - [ ] Avatar, description and README on the Agentverse profile
 - [ ] Full conversation tested on ASI:One with the cloud version
 
-Planned: restaurant ratings, busyness, weather, and real menus.
+Planned: user ratings, busyness and weather, none of which has a free and lawful source, and real menus, which have to come from the restaurants themselves.
 
 ## Team
 
 | Part | Scope | Owner |
 | --- | --- | --- |
 | Agent and learning | Conversation, ASI:One, reveal, taste, ranking | Niox1337 |
-| Data | Addresses, restaurants, dishes, ratings, busyness | Teammate |
+| Data | Addresses, restaurants, dishes, hygiene ratings | Teammate |
 
 Each change goes on its own branch. Keys belong in `.env` and never in the repository.

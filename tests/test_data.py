@@ -233,15 +233,61 @@ class Learning(unittest.TestCase):
         self.assertAlmostEqual(fresh - eaten, RECENT_PENALTY_CAP)
 
 
+class Hygiene(unittest.TestCase):
+    """Tying a place to its official food hygiene rating, with no network."""
+
+    @staticmethod
+    def row(name, rating="5", when="2025-05-15T00:00:00", metres=10, lat=51.5, lon=-0.12) -> dict:
+        return {
+            "BusinessName": name,
+            "RatingValue": rating,
+            "RatingDate": when,
+            "geocode": {"latitude": str(lat + metres / 111320), "longitude": str(lon)},
+        }
+
+    def test_the_same_name_next_door_is_matched(self):
+        found = places._best_hygiene("Greggs", 51.5, -0.12, [self.row("Greggs")])
+        self.assertEqual(found["rating"], 5)
+        self.assertEqual(found["date"], "2025-05-15")
+
+    def test_a_company_suffix_does_not_stop_the_match(self):
+        found = places._best_hygiene(
+            "Hoxton Chicken & Pizza", 51.5, -0.12, [self.row("Hoxton Chicken & Pizza Ltd", metres=40)]
+        )
+        self.assertEqual(found["rating"], 5)
+
+    def test_a_different_business_next_door_is_refused(self):
+        found = places._best_hygiene("Birley Sandwiches", 51.5, -0.12, [self.row("B Kitchen", metres=30)])
+        self.assertIsNone(found)
+
+    def test_a_match_far_away_is_refused(self):
+        rows = [self.row("Greggs", metres=400)]
+        self.assertIsNone(places._best_hygiene("Greggs", 51.5, -0.12, rows))
+
+    def test_a_place_not_yet_inspected_shows_nothing(self):
+        rows = [self.row("Greggs", rating="AwaitingInspection")]
+        self.assertIsNone(places._best_hygiene("Greggs", 51.5, -0.12, rows))
+
+    def test_the_line_names_the_agency_and_the_date(self):
+        line = bot._hygiene_line({"rating": 4, "date": "2024-02-03"})
+        self.assertEqual(
+            line, "Hygiene rating: 4 out of 5, inspected 3 February 2024 (Food Standards Agency)."
+        )
+
+    def test_no_rating_means_no_line(self):
+        self.assertEqual(bot._hygiene_line(None), "")
+
+
 class Conversation(unittest.TestCase):
     """The whole chat with a fake map, no network and no AI model."""
 
-    def run_chat(self, pool, *messages):
+    def run_chat(self, pool, *messages, rating=None):
         state, replies = {}, []
         env = {k: "" for k in ("DEEPSEEK_API_KEY", "NEBIUS_API_KEY", "NEBIUS_MODEL_ID")}
         found = (51.5, -0.12, "10 Example Street, Soho, London, England")
         with mock.patch.dict(os.environ, env), \
                 mock.patch.object(bot.osm, "geocode", return_value=found), \
+                mock.patch.object(bot.osm, "hygiene", return_value=rating), \
                 mock.patch.object(bot.osm, "nearby", return_value=pool):
             for text in messages:
                 replies.append(asyncio.run(bot.reply(text, state)))
@@ -269,6 +315,27 @@ class Conversation(unittest.TestCase):
         text = bot._reveal(session, 0)
         self.assertIn("Map: https://", text)
         self.assertNotIn("Walking directions", text)
+
+    def test_the_reveal_carries_the_hygiene_rating(self):
+        pool = [place("Alpha Grill", ("turkish",), 7.2)]
+        replies, _ = self.run_chat(
+            pool, "I'm at 10 Example Street, London", "1", rating={"rating": 5, "date": "2025-05-15"}
+        )
+        self.assertIn("Hygiene rating: 5 out of 5, inspected 15 May 2025", replies[1])
+        self.assertIn("Food Standards Agency", replies[1])
+
+    def test_a_broken_rating_service_does_not_break_the_reveal(self):
+        pool = [place("Alpha Grill", ("turkish",), 7.2)]
+        state, replies = {}, []
+        env = {k: "" for k in ("DEEPSEEK_API_KEY", "NEBIUS_API_KEY", "NEBIUS_MODEL_ID")}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(bot.osm, "geocode", return_value=(51.5, -0.12, "Soho, London")), \
+                mock.patch.object(bot.osm, "nearby", return_value=pool), \
+                mock.patch.object(bot.osm, "hygiene", side_effect=RuntimeError("down")):
+            for text in ("I'm at 10 Example Street, London", "1"):
+                replies.append(asyncio.run(bot.reply(text, state)))
+        self.assertIn("is from Alpha Grill", replies[1])
+        self.assertNotIn("Hygiene", replies[1])
 
     def test_names_with_slashes_do_not_break_the_link(self):
         links = bot._map_links(place("Fish/Chips & Co"), None)
