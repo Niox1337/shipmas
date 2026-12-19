@@ -183,7 +183,7 @@ CUISINES = {
     "seafood": [
         _dish("Fish pie", 2, "w", "", "fish shellfish dairy gluten egg"),
         _dish("Calamari and chips", 2, "w", "", "shellfish gluten egg"),
-        _dish("Prawn linguine", 2, "w", "", "shellfish gluten dairy"),
+        _dish("Prawn linguine", 2, "w", "", "shellfish gluten dairy egg"),
         _dish("Moules frites", 3, "w", "", "shellfish dairy"),
     ],
     "caribbean": [
@@ -206,32 +206,32 @@ CUISINES = {
     ],
     "polish": [
         _dish("Pierogi ruskie", 2, "w", "vegetarian", "gluten egg dairy"),
-        _dish("Bigos hunter's stew", 2, "wp", "", ""),
+        _dish("Bigos hunter's stew", 2, "wp", "", "gluten"),
         _dish("Zurek soup with sausage and egg", 1, "wp", "", "gluten egg dairy"),
         _dish("Schnitzel with potatoes", 2, "wp", "", "gluten egg dairy"),
     ],
     "nepalese": [
         _dish("Chicken momo dumplings", 1, "w", "", "gluten soy sesame"),
         _dish("Dal bhat set", 2, "w", "vegetarian", "dairy"),
-        _dish("Thukpa noodle soup", 2, "wsl", "", "gluten soy"),
+        _dish("Thukpa noodle soup", 2, "wsl", "", "gluten soy egg"),
         _dish("Vegetable chowmein", 1, "w", "vegetarian", "gluten soy egg sesame"),
     ],
     "malaysian": [
-        _dish("Nasi goreng", 2, "ws", "", "egg shellfish soy gluten"),
-        _dish("Chicken satay with peanut sauce", 2, "w", "", "peanut soy gluten"),
-        _dish("Laksa", 2, "wsl", "", "shellfish fish gluten egg soy nuts"),
+        _dish("Nasi goreng", 2, "ws", "", "egg fish shellfish peanut soy gluten"),
+        _dish("Chicken satay with peanut sauce", 2, "w", "", "peanut shellfish soy gluten"),
+        _dish("Laksa", 2, "wsl", "", "shellfish fish gluten egg soy nuts peanut"),
         _dish("Roti canai with curry sauce", 1, "w", "", "gluten dairy egg"),
     ],
     "vegan": [
         _dish("Vegan burger with chips", 2, "w", "vegan", "gluten soy sesame"),
-        _dish("Buddha bowl with tahini", 2, "l", "vegan", "sesame soy"),
+        _dish("Buddha bowl with tahini", 2, "l", "vegan", "sesame soy gluten"),
         _dish("Chickpea and coconut curry", 2, "ws", "vegan", ""),
-        _dish("Vegan katsu curry", 2, "w", "vegan", "gluten soy"),
+        _dish("Vegan katsu curry", 2, "w", "vegan", "gluten soy sesame"),
     ],
     "vegetarian": [
         _dish("Halloumi and falafel wrap", 1, "", "vegetarian", "gluten dairy sesame"),
         _dish("Vegetable lasagne", 2, "w", "vegetarian", "gluten egg dairy"),
-        _dish("Mushroom stroganoff with rice", 2, "w", "vegetarian", "dairy"),
+        _dish("Mushroom stroganoff with rice", 2, "w", "vegetarian", "dairy gluten"),
         _dish("Vegetable stir-fry noodles", 1, "w", "vegetarian", "gluten soy sesame egg"),
     ],
 }
