@@ -1,15 +1,16 @@
 """Offline checks for the data layer. Run with: uv run python -m unittest discover -s tests"""
 
 import asyncio
+import json
 import os
 import unittest
-from collections import Counter
 from datetime import datetime
 from unittest import mock
 from zoneinfo import ZoneInfo
 
 from blind_bite import bot, places
 from blind_bite.dishes import ALIASES, CUISINES, canonical
+from blind_bite.photos import PHOTOS
 from blind_bite.recommend import allowed, choose, learn_pick, new_prefs
 from blind_bite.understand import ALLERGENS, keywords
 
@@ -227,9 +228,9 @@ class Learning(unittest.TestCase):
         dish = CUISINES["burger"][0]
         spot = place("Test Place", ("burger",))
         session = {"budget": None}
-        fresh = score(spot, "burger", dish, new_prefs(), session, {"dishes": {}, "cuisines": {}})[0]
+        fresh = score(spot, "burger", dish, new_prefs(), session, {"dishes": {}, "cuisines": {}})
         yesterday = {"dishes": {dish.name: 0.75}, "cuisines": {"burger": 0.75}}
-        eaten = score(spot, "burger", dish, new_prefs(), session, yesterday)[0]
+        eaten = score(spot, "burger", dish, new_prefs(), session, yesterday)
         self.assertAlmostEqual(fresh - eaten, RECENT_PENALTY_CAP)
 
 
@@ -268,111 +269,194 @@ class Hygiene(unittest.TestCase):
         rows = [self.row("Greggs", rating="AwaitingInspection")]
         self.assertIsNone(places._best_hygiene("Greggs", 51.5, -0.12, rows))
 
-    def test_the_line_names_the_agency_and_the_date(self):
-        line = bot._hygiene_line({"rating": 4, "date": "2024-02-03"})
-        self.assertEqual(
-            line, "Hygiene rating: 4 out of 5, inspected 3 February 2024 (Food Standards Agency)."
-        )
 
-    def test_no_rating_means_no_line(self):
-        self.assertEqual(bot._hygiene_line(None), "")
+class RestaurantPhoto(unittest.TestCase):
+    @mock.patch.dict(os.environ, GOOGLE_MAPS_API_KEY="")
+    @mock.patch.object(places, "_fetch_json")
+    def test_missing_credential_skips_both_calls(self, fetch):
+        self.assertIsNone(places.google_photo("Alpha Grill", *LONDON))
+        fetch.assert_not_called()
+
+    @mock.patch.dict(os.environ, GOOGLE_MAPS_API_KEY="test-secret")
+    @mock.patch.object(places, "_fetch_json")
+    def test_photo_match_requests_and_credit(self, fetch):
+        lat, lon = LONDON
+        centre = {"latitude": lat, "longitude": lon}
+        photo = {"name": "places/a/photos/b", "authorAttributions": [
+            {"displayName": "Sam", "uri": "//example.org/sam"}
+        ]}
+        nearby = {"displayName": {"text": "Alpha Grill Ltd"}, "location": centre, "photos": [photo]}
+        wrong = {**nearby, "displayName": {"text": "Beta Grill"}}
+        far = {**nearby, "location": {**centre, "latitude": lat + 0.002}}
+        fetch.return_value = {"places": [wrong, far]}
+        self.assertIsNone(places.google_photo("Alpha Grill", lat, lon))
+        fetch.assert_called_once()
+        fetch.reset_mock()
+        fetch.side_effect = [{"places": [wrong, far, nearby]}, {"photoUri": "https://example.org/photo"}]
+        self.assertEqual(places.google_photo("Alpha Grill", lat, lon), {
+            "url": "https://example.org/photo", "author": "Sam", "author_url": "https://example.org/sam"
+        })
+        search, media = [call.args[0] for call in fetch.call_args_list]
+        self.assertEqual(search.get_method(), "POST")
+        self.assertEqual(search.full_url, "https://places.googleapis.com/v1/places:searchText")
+        self.assertEqual(json.loads(search.data), {
+            "textQuery": "Alpha Grill", "pageSize": 3,
+            "locationBias": {"circle": {"center": centre, "radius": 150}},
+        })
+        self.assertEqual(search.get_header("X-goog-fieldmask"), "places.displayName,places.location,places.photos")
+        self.assertEqual(media.get_method(), "GET")
+        self.assertEqual(media.full_url, "https://places.googleapis.com/v1/places/a/photos/b/media?maxWidthPx=800&skipHttpRedirect=true")
+        for call in fetch.call_args_list:
+            request, timeout = call.args
+            self.assertEqual(timeout, 3)
+            self.assertEqual(request.get_header("X-goog-api-key"), "test-secret")
+            self.assertNotIn("test-secret", request.full_url)
+        fetch.side_effect = [{"places": [nearby]}, TimeoutError()]
+        self.assertIsNone(places.google_photo("Alpha Grill", lat, lon))
 
 
 class Conversation(unittest.TestCase):
-    """The whole chat with a fake map, no network and no AI model."""
+    """Exercise the chat with local fixtures for every external service."""
 
-    def run_chat(self, pool, *messages, rating=None):
-        state, replies = {}, []
-        env = {k: "" for k in ("DEEPSEEK_API_KEY", "NEBIUS_API_KEY", "NEBIUS_MODEL_ID")}
-        found = (51.5, -0.12, "10 Example Street, Soho, London, England")
-        with mock.patch.dict(os.environ, env), \
-                mock.patch.object(bot.osm, "geocode", return_value=found), \
-                mock.patch.object(bot.osm, "hygiene", return_value=rating), \
-                mock.patch.object(bot.osm, "nearby", return_value=pool):
-            for text in messages:
-                replies.append(asyncio.run(bot.reply(text, state)))
-        return replies, state
+    def setUp(self):
+        self.state = {}
+        self.enterContext(mock.patch.dict(os.environ, DEEPSEEK_API_KEY="", NEBIUS_API_KEY="", GOOGLE_MAPS_API_KEY=""))
+        self.enterContext(mock.patch.object(places, "geocode", return_value=(51.5, -0.12, "Soho, London")))
+        self.nearby = self.enterContext(mock.patch.object(places, "nearby", return_value=[place("Alpha Grill")]))
+        self.hygiene = self.enterContext(mock.patch.object(places, "hygiene", return_value=None))
+        self.photo = self.enterContext(mock.patch.object(places, "google_photo", return_value=None))
 
-    def test_reveal_has_walking_time_and_directions(self):
-        pool = [place("Alpha Grill", ("turkish",), 7.2), place("Beta Noodles", ("ramen",), 3.1),
-                place("Gamma Pizza", ("pizza",), 11.0)]
-        replies, state = self.run_chat(pool, "I'm at 10 Example Street, London", "1")
-        self.assertIn("Here are 3 dishes", replies[0])
-        for name in ("Alpha Grill", "Beta Noodles", "Gamma Pizza"):
-            self.assertNotIn(name, replies[0], "the restaurant must stay hidden before the pick")
-        reveal = replies[1]
-        shown = state["session"]["shown"][0]
-        name = state["session"]["places"][shown["place"]]["name"]
-        self.assertIn(name, reveal)
-        self.assertIn("min walk from", reveal)
-        self.assertIn("Map: https://www.google.com/maps/search/", reveal)
-        self.assertIn("Walking directions: https://www.google.com/maps/dir/?api=1&origin=51.500000,-0.120000", reveal)
-        self.assertIn("travelmode=walking", reveal)
+    def send(self, message):
+        if isinstance(message, dict):
+            message = json.dumps(message)
+        return asyncio.run(bot.reply(message, self.state))
 
-    def test_reveal_without_a_saved_origin_still_works(self):
-        session = {"label": "Soho", "places": [place("Alpha Grill")],
-                   "shown": [{"place": 0, "cuisine": "turkish", "dish": "Iskender kebab"}]}
-        text = bot._reveal(session, 0)
-        self.assertIn("Map: https://", text)
-        self.assertNotIn("Walking directions", text)
+    def children(self):
+        return self.state["card"]["root"]["children"]
 
-    def test_the_reveal_carries_the_hygiene_rating(self):
-        pool = [place("Alpha Grill", ("turkish",), 7.2)]
-        replies, _ = self.run_chat(
-            pool, "I'm at 10 Example Street, London", "1", rating={"rating": 5, "date": "2025-05-15"}
-        )
-        self.assertIn("Hygiene rating: 5 out of 5, inspected 15 May 2025", replies[1])
-        self.assertIn("Food Standards Agency", replies[1])
+    def test_only_photographed_dishes_are_scored_and_photos_never_repeat(self):
+        pool = [place(f"Grill {n}") for n in range(6)]
+        first, second = CUISINES["turkish"][:2]
+        with mock.patch.dict(PHOTOS, {first.name: "same", second.name: "same"}, clear=True), \
+                mock.patch("blind_bite.recommend.score", return_value=1) as score:
+            picks = choose(pool, [], new_prefs(), {})
+            self.assertEqual(len(picks), 1)
+            self.assertEqual({call.args[2].name for call in score.call_args_list}, set(PHOTOS))
 
-    def test_a_broken_rating_service_does_not_break_the_reveal(self):
-        pool = [place("Alpha Grill", ("turkish",), 7.2)]
-        state, replies = {}, []
-        env = {k: "" for k in ("DEEPSEEK_API_KEY", "NEBIUS_API_KEY", "NEBIUS_MODEL_ID")}
-        with mock.patch.dict(os.environ, env), \
-                mock.patch.object(bot.osm, "geocode", return_value=(51.5, -0.12, "Soho, London")), \
-                mock.patch.object(bot.osm, "nearby", return_value=pool), \
-                mock.patch.object(bot.osm, "hygiene", side_effect=RuntimeError("down")):
-            for text in ("I'm at 10 Example Street, London", "1"):
-                replies.append(asyncio.run(bot.reply(text, state)))
-        self.assertIn("is from Alpha Grill", replies[1])
-        self.assertNotIn("Hygiene", replies[1])
+    def test_grid_shows_only_photos_and_numbered_buttons(self):
+        cuisines = ("thai", "pizza", "indian", "korean", "ramen", "mexican")
+        for sizes in ([2, 2], [3, 2], [3, 3]):
+            self.nearby.return_value = [place(f"Secret {c}", (c,)) for c in cuisines[:sum(sizes)]]
+            bubble = self.send("10 Example Street, London")
+            self.assertIn("near 10 Example Street, London", bubble)
+            *rows, more = self.children()
+            self.assertEqual([len(row["children"]) for row in rows], sizes)
+            self.assertEqual(more["action"]["selection"]["action"], "more_dishes")
+            session = self.state["session"]
+            cells = [cell for row in rows for cell in row["children"]]
+            names = [item["dish"] for item in session["shown"]]
+            for n, cell in enumerate(cells, 1):
+                image, button = cell["children"]
+                self.assertEqual(image, {"type": "image", "src": PHOTOS[names[n - 1]],
+                                         "aspect_ratio": "1:1", "alt": f"Option {n}"})
+                self.assertEqual(button["label"], f"Pick {n}")
+                self.assertEqual(button["action"]["selection"], {"dish_number": str(n), "round_id": session["round_id"]})
+            text = bubble + json.dumps(self.state["card"])
+            for name in names:
+                text = text.replace(PHOTOS[name], "")
+            for word in [*names, "Secret", "price", "inexpensive", "min walk", "badge", "reason", "£"]:
+                self.assertNotIn(word, text)
+            self.assertEqual(self.send("list"), "\n".join(f"{n}. {name}" for n, name in enumerate(names, 1)))
+        self.assertIn(names[5], self.send("6"))
 
-    def test_names_with_slashes_do_not_break_the_link(self):
-        links = bot._map_links(place("Fish/Chips & Co"), None)
-        self.assertIn("Fish%2FChips%20%26%20Co", links[0])
+    def test_credit_once_across_rounds_and_addresses_with_old_preferences(self):
+        self.state["prefs"] = {"likes": ["turkish"]}
+        self.nearby.return_value = [place(f"Grill {n}") for n in range(7)]
+        self.assertIn(bot.CREDIT, self.send("Soho, London"))
+        self.state.pop("card")
+        self.state = json.loads(json.dumps(self.state))
+        for message in ("more", "Covent Garden, London"):
+            response = self.send(message)
+            self.assertIn("card", self.state)
+            self.assertNotIn("OpenStreetMap", response)
+            self.assertEqual(len(response.splitlines()), 1)
 
-    def test_halal_request_with_no_halal_places(self):
-        pool = [place("Alpha Grill", ("turkish",)), place("Beta Noodles", ("ramen",))]
-        replies, _ = self.run_chat(pool, "I'm at 10 Example Street, London. I only eat halal")
-        self.assertIn("none had a dish that fits", replies[0])
+    def test_taps_are_bound_to_the_round_even_when_the_dish_is_the_same(self):
+        self.nearby.return_value = [place("Secret", ("sushi",))]
+        self.send("Soho, London")
+        row, more = self.children()
+        pick = row["children"][0]["children"][1]["action"]["selection"]
+        prose = f"I chose dish_number 1 with round_id {pick['round_id']}."
+        messages = [pick, {"selection": pick, "approved": True}, prose]
+        for message in [*messages, "dish number 1"]:
+            self.assertIn("Secret", self.send(message))
+        self.send("Covent Garden, London")
+        for message in [*messages, more["action"]["selection"], {"dish_number": "1"}]:
+            self.assertEqual(self.send(message), bot.OLD_CARD)
+            self.assertFalse(self.state["session"]["picked"])
 
-    def test_the_heading_repeats_the_address_the_person_typed(self):
-        pool = [place("Alpha Grill", ("turkish",))]
-        replies, _ = self.run_chat(pool, "I'm at 10 Example Street, London")
-        self.assertIn("near 10 Example Street, London:", replies[0])
-        self.assertNotIn("Royal Opera", replies[0])
+    def test_a_wished_cuisine_without_a_match_is_named(self):
+        with mock.patch.dict(PHOTOS, {d.name: PHOTOS[d.name] for d in CUISINES["turkish"] if d.name in PHOTOS}, clear=True):
+            self.nearby.return_value = [place("Alpha Grill"), place("Beta", ("persian",))]
+            self.assertIn("No persian match nearby.", self.send("I'm in Soho, London. Persian please"))
 
-    def test_unknown_hours_are_said_once_not_once_per_dish(self):
-        pool = [place("Alpha Grill", ("turkish",), open_=None), place("Beta Noodles", ("ramen",), open_=None)]
-        replies, _ = self.run_chat(pool, "I'm at 10 Example Street, London")
-        self.assertNotIn("hours not listed", replies[0])
-        self.assertEqual(replies[0].count("Opening hours are not on OpenStreetMap"), 1)
+    def test_reveal_without_photo_includes_directions_and_hygiene(self):
+        self.hygiene.return_value = {"rating": 5, "date": "2025-05-15"}
+        self.send("Soho, London")
+        answer = self.send("1")
+        heading, detail, badge, walk, more = self.children()
+        self.assertEqual(heading["value"], "Alpha Grill")
+        self.assertIn("5 min on foot", detail["value"])
+        self.assertIn("5/5", badge["label"])
+        self.assertIn("15 May 2025", badge["label"])
+        self.assertTrue(walk["primary"])
+        self.assertFalse(more["primary"])
+        url = walk["action"]["redirect"]
+        self.assertIn("origin=51.500000,-0.120000&destination=51.510000,-0.120000&travelmode=walking", url)
+        for value in ("Alpha Grill", "1 Test Road, W1", detail["value"], url, "menu and allergens"):
+            self.assertIn(value, answer)
+        self.assertNotIn("opening hours", answer)
+        self.assertNotIn("Photo:", answer)
+        self.assertEqual(self.send(walk["action"]["selection"]), bot.ENJOY)
 
-    def test_one_round_does_not_repeat_a_single_reason(self):
-        walks = [3.0, 3.0, 4.0, 12.0, 13.0, 14.0]
-        cuisines = ["italian", "thai", "mexican", "greek", "indian", "korean"]
-        pool = [
-            place(f"Place {index}", (cuisine,), walk)
-            for index, (cuisine, walk) in enumerate(zip(cuisines, walks))
-        ]
-        prefs = new_prefs()
-        picks = choose(pool, [], prefs, {"budget": 2}, "")
-        text = bot._suggestion({"label": "Soho", "places": pool}, picks, prefs, set())
-        lines = [line for line in text.splitlines() if line[:1].isdigit()]
-        self.assertEqual(len(lines), 6)
-        reasons = [line.rsplit(", ", 1)[-1].rstrip(")") for line in lines]
-        self.assertGreaterEqual(len(set(reasons)), 3, reasons)
-        self.assertLessEqual(max(Counter(reasons).values()), 4, reasons)
+    def test_photo_and_credit_survive_hygiene_failure_and_stay_out_of_storage(self):
+        self.photo.return_value = {"url": "https://example.org/photo", "author": "Sam",
+                                   "author_url": "https://example.org/sam"}
+        self.hygiene.side_effect = RuntimeError("down")
+        self.nearby.return_value = [place("Fish/Chips & Co", open_=None)]
+        self.assertNotIn("opening hours", self.send("Soho, London"))
+        del self.state["session"]["origin"]
+        answer = self.send("1")
+        image, credit, heading, detail, walk, more = self.children()
+        self.assertEqual(image["src"], "https://example.org/photo")
+        self.assertEqual(credit["value"], "Photo: Sam · Google Maps")
+        self.assertIn("[Sam](https://example.org/sam)", answer)
+        self.assertIn("opening hours", answer)
+        self.assertIn("Fish%2FChips%20%26%20Co", answer)
+        self.assertNotIn("origin=", walk["action"]["redirect"])
+        self.state.pop("card")
+        self.assertNotIn("example.org", json.dumps(self.state))
+        self.assertNotIn("Sam", json.dumps(self.state))
+
+    def test_photo_failure_does_not_hide_the_rating_or_directions(self):
+        self.photo.side_effect = TimeoutError()
+        self.hygiene.return_value = {"rating": 0}
+        self.send("Soho, London")
+        answer = self.send("1")
+        self.assertIn("Alpha Grill", answer)
+        self.assertIn("0/5", answer)
+        self.assertIn("travelmode=walking", answer)
+        self.assertNotIn("Google Maps", answer)
+        self.assertNotIn("image", json.dumps(self.state["card"]))
+
+    def test_unchecked_restrictions_and_halal_filter(self):
+        answer = self.send("I'm in Soho, London. I'm allergic to kiwi. Kosher, no ginger.")
+        self.assertIn("restaurant", answer)
+        self.assertIn("couldn’t check your allergy", answer)
+        self.assertIn("kosher", answer)
+        self.assertIn("ginger", answer)
+        self.assertIn("marked halal", self.send("I'm in Soho, London. I only eat halal"))
+        self.assertNotIn("card", self.state)
 
 
 if __name__ == "__main__":

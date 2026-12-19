@@ -1,9 +1,10 @@
 import math
 import random
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from .dishes import CUISINES, MEAL_FIT, Dish, canonical
+from .photos import PHOTOS
 
 DEFAULT_WEIGHTS = {
     "cuisine": 1.5,
@@ -30,22 +31,6 @@ VARIETY_MARGIN = 1.25
 DISHES_SHOWN = 6
 EXPLORE_FROM = 4
 RATING_STEPS = {"loved": (1.5, 0.5), "ok": (0.25, 0.0), "bad": (-1.5, -0.3)}
-TRAIT_REASONS = {
-    ("warm", True): "warm, as you asked",
-    ("warm", False): "not a hot dish, as you asked",
-    ("spicy", True): "spicy, as you asked",
-    ("spicy", False): "not spicy, as you asked",
-    ("light", True): "light, as you asked",
-    ("light", False): "hearty, as you asked",
-}
-DAYPART_REASONS = {
-    "breakfast": "good for breakfast",
-    "lunch": "good for lunch",
-    "dinner": "good for dinner",
-    "late": "good for a late night bite",
-}
-FALLBACK_REASON = "a good match nearby"
-NEW_REASON = "new for you"
 CHECKABLE_DIETS = {"vegetarian", "vegan", "halal"}
 TRAITS = ("warm", "spicy", "light")
 ALLERGEN_NAMES = {"nuts": "tree nuts", "peanut": "peanuts", "egg": "eggs"}
@@ -58,8 +43,6 @@ class Pick:
     cuisine: str
     dish: Dish
     score: float
-    reason: str = ""
-    reasons: tuple = ()
 
 
 def new_prefs() -> dict:
@@ -72,6 +55,7 @@ def new_prefs() -> dict:
         "diets": [],
         "allergies": [],
         "allergy_mentioned": False,
+        "credit_shown": False,
         "ingredients": [],
         "history": [],
         "shown": {},
@@ -149,57 +133,35 @@ def _recent(prefs: dict, now: float) -> tuple[dict, dict]:
 
 def score(
     place: dict, cuisine: str, dish: Dish, prefs: dict, session: dict, ctx: dict | None = None
-) -> tuple[float, tuple[tuple[float, str], ...]]:
-    """Weighted sum of features that are each scaled from 0 to 1, and every reason for it, strongest first.
-
-    All the reasons are returned so that one suggestion round does not repeat the
-    same sentence six times; the caller uses the best unused one.
-    """
+) -> float:
+    """Score a dish using the person's preferences and wishes for this meal."""
     ctx = ctx or {}
-    reasons: list[tuple[float, str]] = []
-    name = cuisine_name(cuisine)
     weights = prefs["weights"]
     affinity = prefs["affinity"].get(cuisine, 0.0) + (LIKE_BONUS if cuisine in prefs["likes"] else 0.0)
     total = weights["cuisine"] * (_clamp(affinity, AFFINITY_RANGE) + 3) / 6
     if cuisine in ctx.get("now_likes", ()):
         total += NOW_LIKE_BONUS
-        reasons.append((5, f"{name}, as you asked"))
-    elif cuisine in prefs["likes"]:
-        reasons.append((3, f"you like {name}"))
-    elif sum(item["cuisine"] == cuisine for item in prefs["history"]) >= 2 and affinity >= 0.75:
-        reasons.append((2.5, f"you often pick {name}"))
-    elif affinity >= 0.75:
-        reasons.append((2, f"you picked {name} before"))
     total += weights["distance"] * max(0.0, 1 - place["walk_minutes"] / 20)
-    if place["walk_minutes"] < 5:
-        reasons.append((1, "a short walk away"))
     budget = session.get("budget")
     price_weight = weights["price"] if budget is None else max(weights["price"], WISH_WEIGHT)
     total += price_weight * _price_fit(dish.price, budget)
-    if budget is not None and dish.price <= budget:
-        reasons.append((4, "well within your budget" if dish.price < budget else "within your budget"))
     for trait in TRAITS:
         has = getattr(dish, trait)
         wish = session.get(trait)
         if wish is None:
             lean = prefs["attrs"][trait]
             total += weights[trait] * (0.5 + 0.5 * lean * (1 if has else -1))
-            if has and lean >= 0.25:
-                reasons.append((1.5, f"you lean toward {trait} dishes"))
         else:
             total += max(weights[trait], WISH_WEIGHT) * (1.0 if has == wish else 0.0)
-            if has == wish:
-                reasons.append((4, TRAIT_REASONS[(trait, wish)]))
     daypart = ctx.get("daypart")
     if daypart and dish.name in MEAL_FIT[daypart]:
         total += DAYPART_NUDGE
-        reasons.append((1.2, DAYPART_REASONS[daypart]))
     if dish.name in session.get("seen_dishes", ()):
         total -= REPEAT_PENALTY
     recent = DISH_RECENT_PENALTY * ctx.get("dishes", {}).get(dish.name, 0.0)
     recent += CUISINE_RECENT_PENALTY * min(1.0, ctx.get("cuisines", {}).get(cuisine, 0.0))
     total -= min(recent, RECENT_PENALTY_CAP)
-    return total, tuple(sorted(reasons, reverse=True))
+    return total
 
 
 def _mentions(text: str, name: str) -> bool:
@@ -216,18 +178,19 @@ def _candidates(places, seen, prefs, session, label, ctx) -> list[Pick]:
             continue
         for cuisine in {c for raw in place["cuisines"] if (c := canonical(raw))} - avoids:
             for dish in CUISINES[cuisine]:
-                if _mentions(dish.name, place["name"].lower()):
+                if dish.name not in PHOTOS or _mentions(dish.name, place["name"].lower()):
                     continue
                 if allowed(place, dish, prefs["diets"], prefs["allergies"], ingredients):
-                    total, reasons = score(place, cuisine, dish, prefs, session, ctx)
-                    reason = reasons[0][1] if reasons else FALLBACK_REASON
-                    picks.append(Pick(index, cuisine, dish, total, reason, reasons))
+                    total = score(place, cuisine, dish, prefs, session, ctx)
+                    picks.append(Pick(index, cuisine, dish, total))
     return sorted(picks, key=lambda p: p.score, reverse=True)
 
 
 def _free(pool: list[Pick], chosen: list[Pick]) -> list[Pick]:
-    """Picks whose place and dish are not chosen yet."""
-    return [p for p in pool if all(p.place != c.place and p.dish != c.dish for c in chosen)]
+    """Exclude places and photo URLs already used in this round."""
+    places = {p.place for p in chosen}
+    photos = {PHOTOS[p.dish.name] for p in chosen}
+    return [p for p in pool if p.place not in places and PHOTOS[p.dish.name] not in photos]
 
 
 def _new_cuisines(free: list[Pick], chosen: list[Pick]) -> list[Pick]:
@@ -237,13 +200,6 @@ def _new_cuisines(free: list[Pick], chosen: list[Pick]) -> list[Pick]:
         if pick.score >= free[0].score - VARIETY_MARGIN and all(pick.cuisine != c.cuisine for c in chosen):
             best.setdefault(pick.cuisine, pick)
     return list(best.values())
-
-
-def _take(chosen: list[Pick], pool: list[Pick]) -> None:
-    """Append the best pick, preferring a new cuisine and a new dish."""
-    free = _free(pool, chosen) or [p for p in pool if all(p.place != c.place for c in chosen)]
-    if free:
-        chosen.append((_new_cuisines(free, chosen) or free)[0])
 
 
 def _times_shown(prefs: dict, cuisine: str) -> int:
@@ -256,12 +212,12 @@ def _explore(ranked: list[Pick], chosen: list[Pick], prefs: dict) -> Pick | None
 
     The random draw has better odds for a higher score and fewer showings.
     """
-    pool = _new_cuisines(_free(ranked, chosen), chosen)
+    pool = _new_cuisines(ranked, chosen)
     if not pool:
         return None
     for pick in pool:
         if not _times_shown(prefs, pick.cuisine):
-            return replace(pick, reason=NEW_REASON)
+            return pick
     top = pool[0].score
     odds = [math.exp(p.score - top) / _times_shown(prefs, p.cuisine) for p in pool]
     return random.choices(pool, odds)[0]
@@ -278,14 +234,16 @@ def choose(
     ctx = {"now_likes": set(session.get("now_likes", ())), "dishes": dishes, "cuisines": cuisines, "daypart": daypart}
     ranked = _candidates(places, set(seen), prefs, session, label, ctx)
     chosen: list[Pick] = []
-    wished = [p for p in ranked if p.cuisine in ctx["now_likes"]]
     for slot in range(DISHES_SHOWN):
-        if more := _free(wished, chosen):
-            _take(chosen, more)
-        elif slot >= EXPLORE_FROM and (pick := _explore(ranked, chosen, prefs)):
+        free = _free(ranked, chosen)
+        if not free:
+            break
+        wished = [p for p in free if p.cuisine in ctx["now_likes"]]
+        if not wished and slot >= EXPLORE_FROM and (pick := _explore(free, chosen, prefs)):
             chosen.append(pick)
         else:
-            _take(chosen, ranked)
+            pool = wished or free
+            chosen.append((_new_cuisines(pool, chosen) or pool)[0])
     return chosen
 
 
@@ -324,11 +282,10 @@ def learn_rating(prefs: dict, rating: str) -> str | None:
     _nudge(prefs, meal, *RATING_STEPS[rating])
     meal["rated"] = True
     meal["rating"] = rating
-    dish = meal["dish"].lower()
     return {
-        "loved": f"Glad you loved the {dish}, I will look for more like it.",
-        "ok": f"Thanks, I noted that the {dish} was just ok.",
-        "bad": f"Sorry the {dish} was not good, I will steer away from it.",
+        "loved": "Glad you loved it! I’ll suggest more like it.",
+        "ok": "Thanks! I’ve marked it as OK.",
+        "bad": "Sorry you didn’t like it. I’ll suggest it less often.",
     }[rating]
 
 

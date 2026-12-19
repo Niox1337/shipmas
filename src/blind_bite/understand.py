@@ -131,7 +131,7 @@ ALLERGEN_WORDS = [
     (r"fish", {"fish"}),
     (r"molluscs?|mollusks?|mussels?|oysters?|scallops?|clams?|squid|calamari|octopus", {"molluscs"}),
     # People say "shellfish" for both crustaceans and molluscs, so the word
-    # removes both; the two are kept apart in the dish data.
+    # removes both. The dish data keeps them separate.
     (r"shellfish|crustaceans?|prawns?|shrimps?|crab|lobster|crayfish", {"shellfish", "molluscs"}),
     (r"seafood", {"fish", "shellfish", "molluscs"}),
     (r"sesame", {"sesame"}),
