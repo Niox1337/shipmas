@@ -129,7 +129,12 @@ def _open_for_meal(
             return False
         if state != State.OPEN:
             return None
+        leave = arrival + timedelta(minutes=MEAL_MINUTES)
         change = opening.next_change(arrival)
+        while change is not None and change < leave:
+            if opening.state(change)[0] == State.CLOSED:
+                return False
+            change = opening.next_change(change)
     except Exception:
         return None
     return not (change is not None and change < arrival + timedelta(minutes=MEAL_MINUTES))

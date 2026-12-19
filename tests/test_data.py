@@ -87,6 +87,10 @@ class OpeningHours(unittest.TestCase):
     def test_afternoon_break(self):
         self.assertIs(self.check("Mo-Su 12:00-15:00,17:00-22:00", at(14, 40)), False)
 
+    def test_lunch_running_into_dinner_is_not_closing(self):
+        hours = 'Mo-Su 12:00-15:00 "lunch", Mo-Su 15:00-22:00 "dinner"'
+        self.assertIs(self.check(hours, at(14, 40)), True)
+
     def test_always_open(self):
         self.assertIs(self.check("24/7", at(3)), True)
 
