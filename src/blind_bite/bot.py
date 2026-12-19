@@ -177,10 +177,7 @@ async def _reveal(state: dict, session: dict, index: int) -> str:
     )
     here = f"{lat:.6f},{lon:.6f}"
     map_url = f"https://www.google.com/maps/search/{urllib.parse.quote(name, safe='')}/@{here},18z"
-    directions = "https://www.google.com/maps/dir/?api=1"
-    if origin := session.get("origin"):
-        directions += f"&origin={origin[0]:.6f},{origin[1]:.6f}"
-    directions += f"&destination={here}&travelmode=walking"
+    directions = f"https://www.google.com/maps/dir/?api=1&destination={here}&travelmode=walking"
     detail = f"{shown['dish']} · {max(1, round(place['walk_minutes']))} min on foot"
     address = f", {place['address']}" if place["address"] else ""
     lines = [f"[{name}]({map_url}){address}", f"{detail} · [Walking directions]({directions})"]

@@ -412,7 +412,7 @@ class Conversation(unittest.TestCase):
         self.assertTrue(walk["primary"])
         self.assertFalse(more["primary"])
         url = walk["action"]["redirect"]
-        self.assertIn("origin=51.500000,-0.120000&destination=51.510000,-0.120000&travelmode=walking", url)
+        self.assertTrue(url.endswith("?api=1&destination=51.510000,-0.120000&travelmode=walking"))
         for value in ("Alpha Grill", "1 Test Road, W1", detail["value"], url, "menu and allergens"):
             self.assertIn(value, answer)
         self.assertNotIn("opening hours", answer)
@@ -425,7 +425,6 @@ class Conversation(unittest.TestCase):
         self.hygiene.side_effect = RuntimeError("down")
         self.nearby.return_value = [place("Fish/Chips & Co", open_=None)]
         self.assertNotIn("opening hours", self.send("Soho, London"))
-        del self.state["session"]["origin"]
         answer = self.send("1")
         image, credit, heading, detail, walk, more = self.children()
         self.assertEqual(image["src"], "https://example.org/photo")
@@ -433,7 +432,6 @@ class Conversation(unittest.TestCase):
         self.assertIn("[Sam](https://example.org/sam)", answer)
         self.assertIn("opening hours", answer)
         self.assertIn("Fish%2FChips%20%26%20Co", answer)
-        self.assertNotIn("origin=", walk["action"]["redirect"])
         self.state.pop("card")
         self.assertNotIn("example.org", json.dumps(self.state))
         self.assertNotIn("Sam", json.dumps(self.state))
