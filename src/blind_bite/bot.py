@@ -81,7 +81,8 @@ def _suggestion(session: dict, picks, prefs: dict) -> str:
         'to reveal the restaurant, say "more" for new dishes, or tell me what to change, '
         'for example "too far" or "too expensive".',
         "",
-        "These are typical dishes for that kind of place, so the real menu may differ.",
+        "These are typical dishes for that kind of place, so the real menu may differ. "
+        "Places © OpenStreetMap contributors.",
         "",
     ]
     if prefs["allergies"] or prefs["diets"]:

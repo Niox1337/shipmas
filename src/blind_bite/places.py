@@ -6,6 +6,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 from opening_hours import OpeningHours, State
@@ -19,11 +20,15 @@ OVERPASS = (
 RADIUS_M = 1200
 WALK_M_PER_MIN = 80
 DETOUR_FACTOR = 1.3
-OVERPASS_BUDGET_S = 9
-OVERPASS_TIMEOUT_S = 7
+OVERPASS_BUDGET_S = 5
 RETRY_PAUSE_S = 0.7
 MEAL_MINUTES = 45
 YES_TAGS = {"yes", "only"}
+NOMINATIM_INTERVAL_S = 1.0
+CACHE_SIZE = 500
+
+_nominatim_lock = threading.Lock()
+_nominatim_next = 0.0
 
 
 class LookupFailed(Exception):
@@ -36,17 +41,26 @@ def _fetch_json(req: urllib.request.Request, timeout: float):
         return json.load(resp)
 
 
-def geocode(address: str) -> tuple[float, float, str] | None:
-    """Return (lat, lon, display name) or None when nothing matches."""
-    query = urllib.parse.urlencode(
-        {"q": address, "format": "jsonv2", "limit": 1, "accept-language": "en"}
-    )
+def _nominatim(**params) -> list:
+    """Search Nominatim, starting at most one request per interval across all users."""
+    global _nominatim_next
+    query = urllib.parse.urlencode({"format": "jsonv2", "accept-language": "en", **params})
+    with _nominatim_lock:
+        time.sleep(max(0.0, _nominatim_next - time.monotonic()))
+        _nominatim_next = time.monotonic() + NOMINATIM_INTERVAL_S
     try:
         data = _fetch_json(urllib.request.Request(f"{NOMINATIM}?{query}"), 5)
     except Exception as exc:
-        raise LookupFailed("geocoding failed") from exc
+        raise LookupFailed("Nominatim failed") from exc
     if not isinstance(data, list):
-        raise LookupFailed("geocoding returned unexpected data")
+        raise LookupFailed("Nominatim returned unexpected data")
+    return data
+
+
+@lru_cache(CACHE_SIZE)
+def geocode(address: str) -> tuple[float, float, str] | None:
+    """Return (lat, lon, display name) or None when nothing matches."""
+    data = _nominatim(q=address, limit=1)
     if not data:
         return None
     hit = data[0]
@@ -70,7 +84,7 @@ def _overpass_worker(url: str, query: str, deadline: float, stop: threading.Even
             raise TimeoutError(url)
         try:
             body = urllib.parse.urlencode({"data": query}).encode()
-            data = _fetch_json(urllib.request.Request(url, data=body), min(OVERPASS_TIMEOUT_S, remaining))
+            data = _fetch_json(urllib.request.Request(url, data=body), remaining)
             elements = data["elements"]
             if isinstance(elements, list):
                 return elements
@@ -139,14 +153,60 @@ def _address(tags: dict) -> str | None:
     return ", ".join(part for part in (street, town) if part) or None
 
 
-def nearby(lat: float, lon: float) -> list[dict]:
-    """Return restaurants within walking range. An empty list means none were found."""
+def _nominatim_elements(lat: float, lon: float) -> list:
+    """Restaurants and fast food around a point, in the shape of Overpass elements."""
+    dlat = math.degrees(RADIUS_M / 6371000)
+    dlon = dlat / math.cos(math.radians(lat))
+    elements = []
+    for amenity in ("restaurant", "fast_food"):
+        for hit in _nominatim(
+            amenity=amenity,
+            limit=40,
+            bounded=1,
+            viewbox=f"{lon - dlon},{lat + dlat},{lon + dlon},{lat - dlat}",
+            extratags=1,
+            addressdetails=1,
+        ):
+            tags = hit.get("extratags") or {}
+            address = hit.get("address") or {}
+            here = float(hit["lat"]), float(hit["lon"])
+            if not (hit.get("name") and tags.get("cuisine")) or _distance_m(lat, lon, *here) > RADIUS_M:
+                continue
+            elements.append(
+                {
+                    "lat": here[0],
+                    "lon": here[1],
+                    "tags": {
+                        "name": hit["name"],
+                        "cuisine": tags["cuisine"],
+                        "opening_hours": tags.get("opening_hours"),
+                        "addr:housenumber": address.get("house_number"),
+                        "addr:street": address.get("road"),
+                        "addr:postcode": address.get("postcode"),
+                        "addr:city": address.get("city") or address.get("town"),
+                    },
+                }
+            )
+    return elements
+
+
+@lru_cache(CACHE_SIZE)
+def _elements(lat: float, lon: float) -> list:
+    """Raw restaurant data from Overpass, or from Nominatim when Overpass fails."""
     query = (
         f"[out:json][timeout:8];nwr(around:{RADIUS_M},{lat},{lon})"
         '[amenity~"^(restaurant|fast_food|cafe)$"][name][cuisine];out center tags 300;'
     )
+    try:
+        return _first_overpass(query)
+    except LookupFailed:
+        return _nominatim_elements(lat, lon)
+
+
+def nearby(lat: float, lon: float) -> list[dict]:
+    """Return restaurants within walking range. An empty list means none were found."""
     places = []
-    for element in _first_overpass(query):
+    for element in _elements(lat, lon):
         tags = element.get("tags") or {}
         center = element.get("center") or element
         if "lat" not in center or "lon" not in center:

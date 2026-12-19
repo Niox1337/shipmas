@@ -55,7 +55,8 @@ uv run python -m unittest discover -s tests
 
 ### 数据去向
 
-- 用户给出的地址会发给 OpenStreetMap 的 Nominatim 和 Overpass 服务。
+- 用户给出的地址会发给 OpenStreetMap 的 Nominatim，坐标会发给 Overpass 查附近餐厅。Overpass 5 秒内没有结果时改用 Nominatim。
+- Nominatim 的[使用规则](https://operations.osmfoundation.org/policies/nominatim/)限制整个应用每秒最多 1 次请求，并要求缓存结果和标注数据来源，代码已按此实现。
 - 配置模型后，用户消息的原文会发给 DeepSeek 或 Nebius，餐厅信息不会。
 - 配置用户计数后，用户标识经过哈希再发给比赛平台。
 - 偏好、过敏信息和最近一次搜索保存在运行 Agent 的机器上。
