@@ -123,6 +123,26 @@ def _open_now(hours: str | None, lat: float, lon: float) -> bool | None:
     return None
 
 
+DAYPARTS = (
+    ("breakfast", "06:00-11:00"),
+    ("lunch", "11:00-15:00"),
+    ("dinner", "17:00-22:00"),
+    ("late", "22:00-24:00,00:00-05:00"),
+)
+
+
+def daypart(lat: float, lon: float, when: datetime | None = None) -> str | None:
+    """Meal of the day at the local time of a point, or None in between meals or when the zone is unknown."""
+    when = when or datetime.now(ZoneInfo("UTC"))
+    try:
+        for name, hours in DAYPARTS:
+            if OpeningHours(hours, coords=(lat, lon)).state(when)[0] == State.OPEN:
+                return name
+    except Exception:
+        return None
+    return None
+
+
 def _address(tags: dict) -> str | None:
     street = " ".join(
         part for part in (tags.get("addr:housenumber"), tags.get("addr:street")) if part

@@ -1,7 +1,7 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from .dishes import CUISINES, Dish, canonical
+from .dishes import CUISINES, MEAL_FIT, Dish, canonical
 
 DEFAULT_WEIGHTS = {
     "cuisine": 1.5,
@@ -17,6 +17,29 @@ ATTRIBUTE_RANGE = (-1.0, 1.0)
 WISH_WEIGHT = 3.0
 LIKE_BONUS = 2.0
 REPEAT_PENALTY = 3.0
+NOW_LIKE_BONUS = 4.0
+DAYPART_NUDGE = 0.6
+DISH_RECENT_PENALTY = 3.0
+CUISINE_RECENT_PENALTY = 0.6
+RECENT_SECONDS = 4 * 86400
+HISTORY_SIZE = 10
+RATING_STEPS = {"loved": (1.5, 0.5), "ok": (0.25, 0.0), "bad": (-1.5, -0.5)}
+TRAIT_REASONS = {
+    ("warm", True): "warm, as you asked",
+    ("warm", False): "not a hot dish, as you asked",
+    ("spicy", True): "spicy, as you asked",
+    ("spicy", False): "not spicy, as you asked",
+    ("light", True): "light, as you asked",
+    ("light", False): "hearty, as you asked",
+}
+DAYPART_REASONS = {
+    "breakfast": "good for breakfast",
+    "lunch": "good for lunch",
+    "dinner": "good for dinner",
+    "late": "good for a late night bite",
+}
+FALLBACK_REASON = "a good match nearby"
+NEW_REASON = "new for you"
 CHECKABLE_DIETS = {"vegetarian", "vegan"}
 TRAITS = ("warm", "spicy", "light")
 ALLERGEN_NAMES = {"nuts": "tree nuts", "peanut": "peanuts", "egg": "eggs"}
@@ -29,6 +52,7 @@ class Pick:
     cuisine: str
     dish: Dish
     score: float
+    reason: str = ""
 
 
 def new_prefs() -> dict:
@@ -41,7 +65,24 @@ def new_prefs() -> dict:
         "diets": [],
         "allergies": [],
         "allergy_mentioned": False,
+        "ingredients": [],
+        "history": [],
+        "meal": None,
+        "last_address": None,
+        "saved": {},
     }
+
+
+def load_prefs(stored) -> dict:
+    """Stored preferences with every key present, so state saved by an older version keeps working."""
+    prefs = stored if isinstance(stored, dict) else {}
+    fresh = new_prefs()
+    for key, value in fresh.items():
+        prefs.setdefault(key, value)
+    for key in ("weights", "attrs"):
+        for name, value in fresh[key].items():
+            prefs[key].setdefault(name, value)
+    return prefs
 
 
 def _clamp(value: float, bounds: tuple[float, float]) -> float:
@@ -61,11 +102,11 @@ def unchecked_diets(diets) -> list[str]:
     return sorted(set(diets) - CHECKABLE_DIETS)
 
 
-def allowed(place: dict, dish: Dish, diets, allergies) -> bool:
-    """Hard filters: a known closed place, an unmet diet or a typical allergen rule a dish out."""
+def allowed(place: dict, dish: Dish, diets, allergies, ingredients=()) -> bool:
+    """Hard filters: a known closed place, an unmet diet, a typical allergen or a disliked ingredient rule a dish out."""
     if place["open"] is False:
         return False
-    if dish.allergens & set(allergies):
+    if dish.allergens & set(allergies) or dish.ingredients & set(ingredients):
         return False
     return all(d in dish.diet for d in set(diets) & CHECKABLE_DIETS)
 
@@ -76,35 +117,74 @@ def _price_fit(price: int, budget: int | None) -> float:
     return max(0.0, 1 - 0.5 * max(0, price - budget))
 
 
-def score(place: dict, cuisine: str, dish: Dish, prefs: dict, session: dict) -> float:
-    """Weighted sum of features that are each scaled from 0 to 1."""
+def _recent(prefs: dict, now: float) -> tuple[dict, dict]:
+    """How strongly each recently picked dish and cuisine still counts, from 1 down to 0."""
+    dishes: dict = {}
+    cuisines: dict = {}
+    for item in prefs["history"]:
+        fade = max(0.0, min(1.0, 1 - (now - item["at"]) / RECENT_SECONDS))
+        dishes[item["dish"]] = max(dishes.get(item["dish"], 0.0), fade)
+        cuisines[item["cuisine"]] = cuisines.get(item["cuisine"], 0.0) + fade
+    return dishes, cuisines
+
+
+def score(place: dict, cuisine: str, dish: Dish, prefs: dict, session: dict, ctx: dict | None = None) -> tuple[float, str]:
+    """Weighted sum of features that are each scaled from 0 to 1, with the strongest reason that raised it."""
+    ctx = ctx or {}
+    reasons: list[tuple[float, str]] = []
+    name = cuisine_name(cuisine)
     weights = prefs["weights"]
     affinity = prefs["affinity"].get(cuisine, 0.0) + (LIKE_BONUS if cuisine in prefs["likes"] else 0.0)
     total = weights["cuisine"] * (_clamp(affinity, AFFINITY_RANGE) + 3) / 6
+    if cuisine in ctx.get("now_likes", ()):
+        total += NOW_LIKE_BONUS
+        reasons.append((5, f"{name}, as you asked"))
+    elif cuisine in prefs["likes"]:
+        reasons.append((3, f"you like {name}"))
+    elif affinity >= 2.0:
+        reasons.append((2.5, f"you often pick {name}"))
+    elif affinity >= 0.75:
+        reasons.append((2, f"you picked {name} before"))
     total += weights["distance"] * max(0.0, 1 - place["walk_minutes"] / 20)
+    if place["walk_minutes"] < 5:
+        reasons.append((1, "a short walk away"))
     budget = session.get("budget")
     price_weight = weights["price"] if budget is None else max(weights["price"], WISH_WEIGHT)
     total += price_weight * _price_fit(dish.price, budget)
+    if budget is not None and dish.price <= budget:
+        reasons.append((4, "within your budget"))
     for trait in TRAITS:
         has = getattr(dish, trait)
         wish = session.get(trait)
         if wish is None:
             lean = prefs["attrs"][trait]
             total += weights[trait] * (0.5 + 0.5 * lean * (1 if has else -1))
+            if has and lean >= 0.25:
+                reasons.append((1.5, f"you lean toward {trait} dishes"))
         else:
             total += max(weights[trait], WISH_WEIGHT) * (1.0 if has == wish else 0.0)
+            if has == wish:
+                reasons.append((4, TRAIT_REASONS[(trait, wish)]))
+    daypart = ctx.get("daypart")
+    if daypart and dish.name in MEAL_FIT[daypart]:
+        total += DAYPART_NUDGE
+        reasons.append((1.2, DAYPART_REASONS[daypart]))
     if dish.name in session.get("seen_dishes", ()):
         total -= REPEAT_PENALTY
-    return total
+    total -= DISH_RECENT_PENALTY * ctx.get("dishes", {}).get(dish.name, 0.0)
+    total -= CUISINE_RECENT_PENALTY * min(1.0, ctx.get("cuisines", {}).get(cuisine, 0.0))
+    reason = max(reasons, key=lambda r: r[0])[1] if reasons else FALLBACK_REASON
+    return total, reason
 
 
 def _mentions(text: str, name: str) -> bool:
     return re.search(rf"\b{re.escape(name)}\b", text.lower()) is not None
 
 
-def _candidates(places, seen, prefs, session, label) -> list[Pick]:
+def _candidates(places, seen, prefs, session, label, ctx) -> list[Pick]:
     """Best allowed dish for every unseen place, highest score first."""
-    avoids = set(prefs["avoids"])
+    avoids = (set(prefs["avoids"]) | set(session.get("now_avoids", ()))) - set(ctx["now_likes"])
+    ingredients = set(prefs["ingredients"]) | set(session.get("now_ingredients", ()))
     best = []
     for index, place in enumerate(places):
         if index in seen or _mentions(label, place["name"].lower()):
@@ -114,8 +194,9 @@ def _candidates(places, seen, prefs, session, label) -> list[Pick]:
             for dish in CUISINES[cuisine]:
                 if _mentions(dish.name, place["name"].lower()):
                     continue
-                if allowed(place, dish, prefs["diets"], prefs["allergies"]):
-                    picks.append(Pick(index, cuisine, dish, score(place, cuisine, dish, prefs, session)))
+                if allowed(place, dish, prefs["diets"], prefs["allergies"], ingredients):
+                    total, reason = score(place, cuisine, dish, prefs, session, ctx)
+                    picks.append(Pick(index, cuisine, dish, total, reason))
         if picks:
             best.append(max(picks, key=lambda p: p.score))
     return sorted(best, key=lambda p: p.score, reverse=True)
@@ -136,25 +217,58 @@ def _take(chosen: list[Pick], pools: list[list[Pick]]) -> None:
                     return
 
 
-def choose(places: list[dict], seen, prefs: dict, session: dict, label: str = "") -> list[Pick]:
+def choose(
+    places: list[dict], seen, prefs: dict, session: dict, label: str = "", now: float = 0.0, daypart: str | None = None
+) -> list[Pick]:
     """Pick up to three dishes, the last one from a cuisine without history."""
-    ranked = _candidates(places, set(seen), prefs, session, label)
-    known = set(prefs["affinity"]) | set(prefs["likes"])
+    dishes, cuisines = _recent(prefs, now)
+    ctx = {"now_likes": set(session.get("now_likes", ())), "dishes": dishes, "cuisines": cuisines, "daypart": daypart}
+    ranked = _candidates(places, set(seen), prefs, session, label, ctx)
+    known = set(prefs["affinity"]) | set(prefs["likes"]) | ctx["now_likes"]
     unexplored = [p for p in ranked if p.cuisine not in known]
     chosen: list[Pick] = []
     for _ in range(2):
         _take(chosen, [ranked])
     _take(chosen, [unexplored, ranked])
+    if len(chosen) == 3 and chosen[2] in unexplored:
+        chosen[2] = replace(chosen[2], reason=NEW_REASON)
     return chosen
 
 
-def learn_pick(prefs: dict, shown: list[dict], index: int) -> None:
-    """A pick is a strong positive for its cuisine and traits and a weak negative for the rest."""
+def learn_pick(prefs: dict, shown: list[dict], index: int, now: float) -> None:
+    """A pick is a strong positive for its cuisine and traits and a weak negative for the rest.
+
+    It also joins the recent history and becomes the meal that can be rated later.
+    """
     chosen = shown[index]
+    prefs["history"] = (prefs["history"] + [{"cuisine": chosen["cuisine"], "dish": chosen["dish"], "at": now}])[-HISTORY_SIZE:]
+    prefs["meal"] = {"cuisine": chosen["cuisine"], "dish": chosen["dish"], "at": now, "rated": False, "asked": False}
     _nudge(prefs, chosen, 1.0, 0.3)
     for other in shown[:index] + shown[index + 1 :]:
         if other["cuisine"] != chosen["cuisine"]:
             _nudge(prefs, other, -0.25, -0.1)
+
+
+def pending_meal(prefs: dict) -> dict | None:
+    """The last picked meal when it has not been rated yet."""
+    meal = prefs["meal"]
+    return meal if meal and not meal["rated"] else None
+
+
+def learn_rating(prefs: dict, rating: str) -> str | None:
+    """Apply the one rating a meal can get, the strongest signal. Returns a confirmation or None without a pending meal."""
+    meal = pending_meal(prefs)
+    if meal is None:
+        return None
+    _nudge(prefs, meal, *RATING_STEPS[rating])
+    meal["rated"] = True
+    meal["rating"] = rating
+    dish = meal["dish"].lower()
+    return {
+        "loved": f"Glad you loved the {dish}, I will look for more like it.",
+        "ok": f"Thanks, I noted that the {dish} was just ok.",
+        "bad": f"Sorry the {dish} was not good, I will steer away from it.",
+    }[rating]
 
 
 def learn_more(prefs: dict, shown: list[dict]) -> None:
@@ -182,31 +296,34 @@ def learn_complaints(prefs: dict, too_far: bool, too_expensive: bool) -> None:
             prefs["weights"][key] = _clamp(prefs["weights"][key] + 0.5, WEIGHT_RANGE)
 
 
-def save_preferences(prefs: dict, likes, avoids, diets, allergies) -> None:
-    """Store explicit cuisine opinions, diets and allergies for later meals."""
+def save_preferences(prefs: dict, likes, avoids, diets, allergies, ingredients=()) -> None:
+    """Store lasting cuisine opinions, disliked ingredients, diets and allergies for later meals."""
+    prefs["ingredients"] = sorted(set(prefs["ingredients"]) | set(ingredients))
     prefs["likes"] = sorted((set(prefs["likes"]) | set(likes)) - set(avoids))
     prefs["avoids"] = sorted((set(prefs["avoids"]) | set(avoids)) - set(likes))
     prefs["diets"] = sorted(set(prefs["diets"]) | set(diets))
     prefs["allergies"] = sorted(set(prefs["allergies"]) | set(allergies))
 
 
-def _join(items: list[str]) -> str:
+def join_words(items: list[str]) -> str:
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def describe_taste(prefs: dict) -> str:
-    """Describe what has been learned in plain words."""
+    """Describe what has been learned and stored in plain words."""
     lines = []
     liked = [cuisine_name(c) for c, v in sorted(prefs["affinity"].items()) if v >= 0.75]
     disliked = [cuisine_name(c) for c, v in sorted(prefs["affinity"].items()) if v <= -0.5]
     if prefs["likes"]:
-        lines.append("You told me you like " + _join([cuisine_name(c) for c in prefs["likes"]]) + ".")
+        lines.append("You told me you like " + join_words([cuisine_name(c) for c in prefs["likes"]]) + ".")
     if prefs["avoids"]:
-        lines.append("You told me to avoid " + _join([cuisine_name(c) for c in prefs["avoids"]]) + ".")
+        lines.append("You told me to avoid " + join_words([cuisine_name(c) for c in prefs["avoids"]]) + ".")
+    if prefs["ingredients"]:
+        lines.append("You dislike " + join_words(prefs["ingredients"]) + ".")
     if liked:
-        lines.append("Food you tend to pick: " + _join(liked) + ".")
+        lines.append("Food you tend to pick: " + join_words(liked) + ".")
     if disliked:
-        lines.append("Food you tend to skip: " + _join(disliked) + ".")
+        lines.append("Food you tend to skip: " + join_words(disliked) + ".")
     for trait, words in (("warm", ("warm", "cold")), ("spicy", ("spicy", "mild")), ("light", ("light", "hearty"))):
         lean = prefs["attrs"][trait]
         if abs(lean) >= 0.25:
@@ -216,9 +333,26 @@ def describe_taste(prefs: dict) -> str:
     if prefs["weights"]["price"] >= 1.5:
         lines.append("Keeping the price down matters a lot to you.")
     if prefs["diets"]:
-        lines.append("Your diet: " + _join(prefs["diets"]) + ".")
+        lines.append("Your diet: " + join_words(prefs["diets"]) + ".")
     if prefs["allergies"]:
-        lines.append("You avoid " + _join([ALLERGEN_NAMES.get(a, a) for a in prefs["allergies"]]) + ".")
+        lines.append("You avoid " + join_words([ALLERGEN_NAMES.get(a, a) for a in prefs["allergies"]]) + ".")
+    if prefs["history"]:
+        recent = list(dict.fromkeys(item["dish"] for item in reversed(prefs["history"])))[:3]
+        lines.append("Your recent picks: " + join_words(recent) + ".")
+    meal = prefs["meal"]
+    if meal and meal["rated"]:
+        lines.append(f"You rated your last meal, {meal['dish'].lower()}, as {meal['rating']}.")
+    elif meal:
+        lines.append(f"You have not rated your last meal, {meal['dish'].lower()}, yet.")
+    for place, address in sorted(prefs["saved"].items()):
+        lines.append(f"Your saved {place} address: {address}.")
+    if prefs["last_address"]:
+        lines.append(f"Your last address: {prefs['last_address']}.")
     if not lines:
-        return "I have not learned anything about your taste yet. Pick a dish and I will start learning."
-    return "Here is what I know about you:\n" + "\n".join("- " + line for line in lines)
+        head = "I have not learned anything about your taste yet. Pick a dish and I will start learning."
+    else:
+        head = "Here is what I know about you:\n" + "\n".join("- " + line for line in lines)
+    return (
+        head + "\n\nTo change it, say for example \"forget sushi\", \"remove my nut allergy\" "
+        'or "forget home". Say "forget me" to delete everything.'
+    )

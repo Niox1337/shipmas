@@ -41,8 +41,12 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     track_shipmas_user(sender)
     stored = ctx.storage.get(sender)
     state = stored if isinstance(stored, dict) else {}
+
+    async def notify(early: str) -> None:
+        await ctx.send(sender, _message(early))
+
     try:
-        answer = await bot.reply(text, state)
+        answer = await bot.reply(text, state, notify)
     except Exception:
         ctx.logger.exception("reply failed")
         answer = APOLOGY

@@ -1,7 +1,9 @@
 import asyncio
 import re
+import time
 import urllib.parse
 
+from . import edits
 from . import places as osm
 from .recommend import (
     choose,
@@ -9,17 +11,21 @@ from .recommend import (
     learn_complaints,
     learn_more,
     learn_pick,
-    new_prefs,
+    learn_rating,
+    load_prefs,
+    pending_meal,
     save_preferences,
     unchecked_diets,
 )
-from .understand import ALLERGENS, Wishes, keywords, understand
+from .understand import ALLERGENS, Wishes, is_vague, keywords, understand
 
 DEADLINE_SECONDS = 14
+NOTIFY_SECONDS = 3
+MEAL_QUESTION_AFTER_SECONDS = 3600
 MAX_PLACES = 100
 MENTION = re.compile(r"^(?:\s*(?:@\S+|agent1q\w+)[\s,:]*)+", re.I)
 GREETING = re.compile(r"^(?:hi|hello|hey|hiya|help|start|menu|what can you do|who are you|\?)\W*$")
-FORGET = re.compile(r"^(?:forget me|forget everything|delete my data|delete everything)\W*$")
+FORGET = re.compile(r"^(?:please\s+)?(?:forget|delete|remove|erase)\s+(?:me|everything(?: about me)?|(?:all (?:of )?)?my data)\W*$")
 TASTE = re.compile(r"^(?:my taste|my preferences|what do you know(?: about me)?|what have you learned)\W*$")
 MORE = re.compile(
     r"^(?:show me |give me |i want |can i have |let'?s see )?"
@@ -40,6 +46,24 @@ INTRO = (
 )
 HINT = 'Reply 1, 2 or 3 to reveal a restaurant, say "more" for new dishes, or send a new address.'
 TIMEOUT = "Sorry, that took too long. Please try again in a moment."
+NO_SAVED = (
+    'I have no saved {place} address yet. Say for example "my {place} is 10 Example Street, London" '
+    "and I will remember it, or send an address now."
+)
+NO_LOCATION = (
+    "I cannot see your location, so please send an address or a landmark, "
+    "for example: 10 Example Street, London."
+)
+NO_LAST = (
+    "I do not have an address to save yet. Send an address first, "
+    "or say for example: my home is 10 Example Street, London."
+)
+HOW_TO_SAVE = 'To save a place, send the full address, for example: "my home is 10 Example Street, London".'
+RATE_HINT = (
+    'After your meal, tell me how it was, for example "loved it", "it was ok" or "it was awful", '
+    "and I will learn from it."
+)
+AFTER_RATING = "Send me an address whenever you want another suggestion."
 MAP_DOWN = "I could not reach the map service just now. Please try again in a moment."
 NOT_FOUND = (
     "I could not find that address. Please check the spelling and add the city, "
@@ -66,14 +90,14 @@ def _label(display_name: str) -> str:
     return ", ".join(part.strip() for part in display_name.split(",")[:3])
 
 
-def _suggestion(session: dict, picks, prefs: dict) -> str:
+def _suggestion(session: dict, picks, prefs: dict, unchecked) -> str:
     lines = [f"Here are {len(picks)} dishes near {session['label']}:", ""]
     for number, pick in enumerate(picks, 1):
         place = session["places"][pick.place]
         hours = "open now" if place["open"] else "hours unknown"
         lines.append(
             f"{number}. {pick.dish.name} ({PRICE_WORDS[pick.dish.price]}, "
-            f"{_walk_words(place['walk_minutes'])}, {hours})"
+            f"{_walk_words(place['walk_minutes'])}, {hours}, {pick.reason})"
         )
     lines += [
         "",
@@ -97,10 +121,12 @@ def _suggestion(session: dict, picks, prefs: dict) -> str:
         )
     for diet in unchecked_diets(prefs["diets"]):
         lines.append(f"I cannot check {diet} from my data, so please ask the restaurant.")
+    for food in sorted(unchecked):
+        lines.append(f"I cannot check {food} from my data, so please ask the restaurant.")
     return "\n".join(lines)
 
 
-def _reveal(session: dict, index: int) -> str:
+def _reveal(session: dict, index: int, rate_hint: bool = False) -> str:
     shown = session["shown"][index]
     place = session["places"][shown["place"]]
     link = (
@@ -115,20 +141,42 @@ def _reveal(session: dict, index: int) -> str:
         "The dish is typical for this kind of place, so please check the menu and ask about allergens.",
         'Want something else? Say "more" or send a new address.',
     ]
+    if rate_hint:
+        lines.append(RATE_HINT)
     return "\n\n".join(lines)
 
 
-def _apply_session_wishes(session: dict, wishes: Wishes) -> None:
+def _remember(holder: dict, wishes: Wishes) -> None:
+    """Keep the wishes that last for one meal on the session, or on the waiting list before a search."""
     for key in ("budget", "warm", "spicy", "light"):
         value = getattr(wishes, key)
         if value is not None:
-            session[key] = value
+            holder[key] = value
     if wishes.too_expensive:
-        session["budget"] = max(1, (session.get("budget") or 3) - 1)
+        holder["budget"] = max(1, (holder.get("budget") or 3) - 1)
+    likes = (set(holder.get("now_likes", ())) | wishes.now_likes) - wishes.now_avoids - wishes.avoids
+    avoids = (set(holder.get("now_avoids", ())) | wishes.now_avoids) - wishes.now_likes - wishes.likes
+    ingredients = set(holder.get("now_ingredients", ())) | wishes.now_ingredients
+    for key, names in (("now_likes", likes), ("now_avoids", avoids), ("now_ingredients", ingredients)):
+        if names:
+            holder[key] = sorted(names)
+        else:
+            holder.pop(key, None)
 
 
-async def _new_session(address: str, wishes: Wishes) -> dict | str:
+async def _notify(notify, text: str) -> None:
+    """Send an early message. A failure is ignored so that the reply is never lost."""
+    if notify is None:
+        return
+    try:
+        await asyncio.wait_for(notify(text), NOTIFY_SECONDS)
+    except Exception:
+        pass
+
+
+async def _new_session(address: str, notify) -> dict | str:
     """Look up the address and its surroundings, or return a message explaining the failure."""
+    await _notify(notify, f"Checking places near {_label(address)}...")
     try:
         found = await asyncio.to_thread(osm.geocode, address)
         if found is None:
@@ -143,6 +191,8 @@ async def _new_session(address: str, wishes: Wishes) -> dict | str:
     return {
         "address": address,
         "label": _label(name),
+        "lat": lat,
+        "lon": lon,
         "places": pool[:MAX_PLACES],
         "seen": [],
         "seen_dishes": [],
@@ -164,62 +214,154 @@ def _no_dishes(session: dict) -> str:
     )
 
 
-async def _reply(text: str, state: dict) -> str:
+def _paragraphs(*parts: str) -> str:
+    return "\n\n".join(part for part in parts if part)
+
+
+async def _save_place(prefs: dict, session: dict | None, place: str, address: str | None) -> str:
+    """Save home or work after the address was looked up, or save the last found address."""
+    label = ""
+    if address is None or is_vague(address):
+        address = prefs["last_address"] or (session or {}).get("address")
+        if not address:
+            return NO_LAST
+    elif not edits.looks_like_address(address) or len(address) > 150:
+        return HOW_TO_SAVE
+    else:
+        try:
+            found = await asyncio.to_thread(osm.geocode, address)
+        except osm.LookupFailed:
+            return MAP_DOWN
+        if found is None:
+            return NOT_FOUND
+        label = f" I found it as {_label(found[2])}."
+    prefs["saved"][place] = address
+    return (
+        f"Saved your {place} address as {address}.{label} "
+        f'Say "near {place}" to search there, or "forget {place}" to delete it.'
+    )
+
+
+async def _reply(text: str, state: dict, notify) -> str:
     text = MENTION.sub("", text).strip()
     low = text.lower()
     if FORGET.match(low):
         state.clear()
         return "Done. I deleted everything I had stored about you."
     if TASTE.match(low):
-        return describe_taste(state.get("prefs") or new_prefs())
+        return describe_taste(load_prefs(state.get("prefs")))
     if GREETING.match(low):
         return INTRO
-    prefs = state["prefs"] = state.get("prefs") or new_prefs()
+    prefs = state["prefs"] = load_prefs(state.get("prefs"))
     session = state.get("session")
+    now = time.time()
+    if (answer := edits.forget(text, prefs, [session or {}, state.get("wait") or {}])) is not None:
+        return answer
+    if save := edits.parse_save(text):
+        return await _save_place(prefs, session, *save)
     pick = PICK.match(low)
     if pick and session and session["shown"]:
         index = ORDINALS.get(pick.group(1)) or int(pick.group(1))
         if index > len(session["shown"]):
             return f"I only showed {len(session['shown'])} dishes. Reply with a number from 1 to {len(session['shown'])}."
-        if not session["picked"]:
-            learn_pick(prefs, session["shown"], index - 1)
+        first = not session["picked"]
+        if first:
+            learn_pick(prefs, session["shown"], index - 1, now)
             session["picked"] = True
-        return _reveal(session, index - 1)
+        return _reveal(session, index - 1, first)
 
     is_more = bool(MORE.match(low))
     wishes = keywords(text) if is_more else await understand(text)
-    save_preferences(prefs, wishes.likes, wishes.avoids, wishes.diets, wishes.allergies)
+    rated = (learn_rating(prefs, wishes.rating) or "") if wishes.rating else ""
+    save_preferences(prefs, wishes.likes, wishes.avoids, wishes.diets, wishes.allergies, wishes.ingredients)
     prefs["allergy_mentioned"] = prefs["allergy_mentioned"] or wishes.allergy_mentioned
 
-    if wishes.address:
-        fresh = await _new_session(wishes.address, wishes)
+    address, note, blocked = wishes.address, "", ""
+    if not address and wishes.place:
+        saved = prefs["saved"].get(wishes.place)
+        if saved:
+            address, note = saved, f"Searching near your saved {wishes.place} address, {saved}."
+        else:
+            blocked = NO_SAVED.format(place=wishes.place)
+    elif not address and wishes.reuse:
+        last = prefs["last_address"] or (session or {}).get("address")
+        if last:
+            address, note = last, f"Using your last address, {last}. Send a new address if you have moved."
+        else:
+            blocked = NO_LOCATION
+    if _has_temporary(wishes):
+        _remember(state.setdefault("wait", {}) if address or session is None else session, wishes)
+    if not state.get("wait"):
+        state.pop("wait", None)
+    if blocked:
+        return _paragraphs(rated, blocked)
+    if rated and not (address or _has_wishes(wishes)):
+        return _paragraphs(rated, AFTER_RATING)
+
+    if address:
+        fresh = await _new_session(address, notify)
         if isinstance(fresh, str):
-            return fresh
+            return _paragraphs(rated, fresh)
+        fresh.update(state.pop("wait", {}))
         session = state["session"] = fresh
+        prefs["last_address"] = address
     elif session is None:
-        if wishes.likes or wishes.avoids or wishes.diets or wishes.allergies or wishes.allergy_mentioned:
-            note = ""
-            if wishes.allergy_mentioned:
-                note = f" I can only screen for {', '.join(sorted(ALLERGENS))}, so please ask the restaurant about anything else."
-            return f"Got it, I will remember that.{note}\n\n{INTRO}"
-        return INTRO
+        if _has_wishes(wishes):
+            return _paragraphs(rated, _noted(wishes), INTRO)
+        return _paragraphs(rated, INTRO)
     elif not (is_more or wishes.too_far or wishes.too_expensive or _has_wishes(wishes)):
-        return HINT
+        return _paragraphs(rated, HINT)
     elif session["shown"] and not session["picked"]:
         learn_more(prefs, session["shown"])
 
     learn_complaints(prefs, wishes.too_far, wishes.too_expensive)
-    _apply_session_wishes(session, wishes)
-    picks = choose(session["places"], session["seen"], prefs, session, session["label"])
+    daypart = None
+    if "lat" in session:
+        daypart = await asyncio.to_thread(osm.daypart, session["lat"], session["lon"])
+    picks = choose(session["places"], session["seen"], prefs, session, session["label"], now, daypart)
     if not picks:
-        return _no_dishes(session)
+        return _paragraphs(rated, _no_dishes(session))
     session["shown"] = [
         {"place": p.place, "cuisine": p.cuisine, "dish": p.dish.name} for p in picks
     ]
     session["seen"] += [p.place for p in picks]
     session["seen_dishes"] += [p.dish.name for p in picks]
     session["picked"] = False
-    return _suggestion(session, picks, prefs)
+    question = ""
+    meal = pending_meal(prefs)
+    if address and meal and not meal["asked"] and now - meal["at"] >= MEAL_QUESTION_AFTER_SECONDS:
+        meal["asked"] = True
+        question = (
+            f"By the way, how was the {meal['dish'].lower()} you picked earlier? "
+            'You can say "loved it", "it was ok" or "it was awful".'
+        )
+    return _paragraphs(rated, note, _suggestion(session, picks, prefs, wishes.unchecked), question)
+
+
+def _noted(wishes: Wishes) -> str:
+    note = ""
+    if wishes.allergy_mentioned:
+        note = f" I can only screen for {', '.join(sorted(ALLERGENS))}, so please ask the restaurant about anything else."
+    for food in sorted(wishes.unchecked):
+        note += f" I cannot check {food} from my data, so please ask the restaurant."
+    return f"Got it, I will remember that.{note}"
+
+
+def _has_temporary(wishes: Wishes) -> bool:
+    return any(
+        (
+            wishes.likes,
+            wishes.avoids,
+            wishes.now_likes,
+            wishes.now_avoids,
+            wishes.now_ingredients,
+            wishes.budget,
+            wishes.too_expensive,
+            wishes.warm is not None,
+            wishes.spicy is not None,
+            wishes.light is not None,
+        )
+    )
 
 
 def _has_wishes(wishes: Wishes) -> bool:
@@ -228,6 +370,11 @@ def _has_wishes(wishes: Wishes) -> bool:
             wishes.budget,
             wishes.likes,
             wishes.avoids,
+            wishes.now_likes,
+            wishes.now_avoids,
+            wishes.ingredients,
+            wishes.now_ingredients,
+            wishes.unchecked,
             wishes.diets,
             wishes.allergies,
             wishes.allergy_mentioned,
@@ -238,9 +385,12 @@ def _has_wishes(wishes: Wishes) -> bool:
     )
 
 
-async def reply(text: str, state: dict) -> str:
-    """Answer one user message and update the JSON-serialisable state in place."""
+async def reply(text: str, state: dict, notify=None) -> str:
+    """Answer one user message and update the JSON-serialisable state in place.
+
+    The optional async callback notify(text) sends an early message when a place search starts.
+    """
     try:
-        return await asyncio.wait_for(_reply(text, state), DEADLINE_SECONDS)
+        return await asyncio.wait_for(_reply(text, state, notify), DEADLINE_SECONDS)
     except asyncio.TimeoutError:
         return TIMEOUT
