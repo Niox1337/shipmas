@@ -10,11 +10,15 @@ Agent 会从每次选择中学习，推荐会越来越准。
 
 - 用 OpenStreetMap 实时查询地址附近的餐厅，不需要 API key。
 - 按餐厅菜系推荐**典型菜**，不是餐厅的真实菜单，消息里会提醒用户确认。
-- 按过敏原、素食或纯素、已知的营业时间过滤，再按偏好排序。
+- 按过敏原、素食或纯素、清真、已知的营业时间过滤，再按偏好排序。
+- 营业时间按“走到时仍在营业，并且还能坐下吃 45 分钟”判断，没有营业时间的餐厅按未知处理，不会被排除。
+- 清真只推荐 OpenStreetMap 上标了 `diet:halal` 的餐厅，并且去掉含猪肉的菜。没有标签的餐厅不会被当成清真。犹太洁食和 pescatarian 还不能筛查，会提示用户询问餐厅。
+- 覆盖 35 种菜系，共 135 道典型菜。OpenStreetMap 上没有对应菜系的餐厅会被跳过。
+- 揭晓餐厅时给出步行时间、地图链接和从用户地址出发的步行路线。
 - 过敏原只能筛查麸质、乳制品、蛋、坚果、花生、大豆、鱼、贝类和芝麻，其他的会提示用户询问餐厅。
 - 从选择、换一批和抱怨中学习偏好。`my taste` 查看偏好，`forget me` 删除全部数据。
 - 用 DeepSeek 或 Nebius Token Factory 上的模型理解用户要求。没有配置模型或模型出错时，改用关键词规则。DeepSeek 已用真实的 key 测试过，Nebius 还没有。
-- 还没有评分、忙碌程度、天气和餐后打分。
+- 还没有评分、忙碌程度、天气和餐后打分。OpenStreetMap 没有评分，评分要换数据源（例如 Google Places）才能做。
 
 ### 运行
 
@@ -26,6 +30,12 @@ cp .env.example .env
 
 ```bash
 uv run --env-file .env blind-bite
+```
+
+提交前运行测试，不需要联网，也不需要 API key：
+
+```bash
+uv run python -m unittest discover -s tests
 ```
 
 ### 代码结构
@@ -41,6 +51,7 @@ uv run --env-file .env blind-bite
 | `dishes.py` | 各菜系的典型菜和过敏原 |
 | `recommend.py` | 过滤、排序和偏好学习 |
 | `fetch_users_ping.py` | 比赛的用户计数 |
+| `tests/test_data.py` | 不联网的测试：菜品数据是否自洽、营业时间、清真、完整对话 |
 
 ### 数据去向
 

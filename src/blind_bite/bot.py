@@ -67,7 +67,8 @@ def _label(display_name: str) -> str:
 
 
 def _suggestion(session: dict, picks, prefs: dict) -> str:
-    lines = [f"Here are {len(picks)} dishes near {session['label']}:", ""]
+    opening = "Here is 1 dish" if len(picks) == 1 else f"Here are {len(picks)} dishes"
+    lines = [f"{opening} near {session['label']}:", ""]
     for number, pick in enumerate(picks, 1):
         place = session["places"][pick.place]
         hours = "open now" if place["open"] else "hours unknown"
@@ -100,18 +101,32 @@ def _suggestion(session: dict, picks, prefs: dict) -> str:
     return "\n".join(lines)
 
 
+def _map_links(place: dict, origin) -> list[str]:
+    """Links to the place on a map and, when the start is known, walking directions to it."""
+    here = f"{place['lat']:.6f},{place['lon']:.6f}"
+    lines = [
+        "Map: https://www.google.com/maps/search/"
+        f"{urllib.parse.quote(place['name'], safe='')}/@{here},18z"
+    ]
+    if origin:
+        start = f"{origin[0]:.6f},{origin[1]:.6f}"
+        lines.append(
+            "Walking directions: https://www.google.com/maps/dir/?api=1"
+            f"&origin={start}&destination={here}&travelmode=walking"
+        )
+    return lines
+
+
 def _reveal(session: dict, index: int) -> str:
     shown = session["shown"][index]
     place = session["places"][shown["place"]]
-    link = (
-        "https://www.google.com/maps/search/"
-        f"{urllib.parse.quote(place['name'])}/@{place['lat']:.6f},{place['lon']:.6f},18z"
-    )
     lines = [f"Your {shown['dish'].lower()} is from {place['name']}."]
     if place["address"]:
         lines.append(f"Address: {place['address']}")
+    minutes = max(1, round(place["walk_minutes"]))
+    lines.append(f"About {minutes} min walk from {session['label']}.")
     lines += [
-        f"Map: {link}",
+        *_map_links(place, session.get("origin")),
         "The dish is typical for this kind of place, so please check the menu and ask about allergens.",
         'Want something else? Say "more" or send a new address.',
     ]
@@ -143,6 +158,7 @@ async def _new_session(address: str, wishes: Wishes) -> dict | str:
     return {
         "address": address,
         "label": _label(name),
+        "origin": [lat, lon],
         "places": pool[:MAX_PLACES],
         "seen": [],
         "seen_dishes": [],
@@ -155,9 +171,14 @@ async def _new_session(address: str, wishes: Wishes) -> dict | str:
     }
 
 
-def _no_dishes(session: dict) -> str:
+def _no_dishes(session: dict, prefs: dict) -> str:
     if session["seen"]:
         return "That is everything I can find nearby that fits. Send a new address to start over."
+    if "halal" in prefs["diets"]:
+        return (
+            "I found places nearby, but none had a dish that fits. I only count places marked as halal "
+            "on the map, and many halal places are not marked. Try another address."
+        )
     return (
         "I found places nearby, but none had a dish that fits your wishes and restrictions. "
         "Try another address or relax a wish."
@@ -180,7 +201,7 @@ async def _reply(text: str, state: dict) -> str:
     if pick and session and session["shown"]:
         index = ORDINALS.get(pick.group(1)) or int(pick.group(1))
         if index > len(session["shown"]):
-            return f"I only showed {len(session['shown'])} dishes. Reply with a number from 1 to {len(session['shown'])}."
+            return f"That number is not on the list. Please reply {_numbers(len(session['shown']))}."
         if not session["picked"]:
             learn_pick(prefs, session["shown"], index - 1)
             session["picked"] = True
@@ -212,7 +233,7 @@ async def _reply(text: str, state: dict) -> str:
     _apply_session_wishes(session, wishes)
     picks = choose(session["places"], session["seen"], prefs, session, session["label"])
     if not picks:
-        return _no_dishes(session)
+        return _no_dishes(session, prefs)
     session["shown"] = [
         {"place": p.place, "cuisine": p.cuisine, "dish": p.dish.name} for p in picks
     ]
