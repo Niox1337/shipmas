@@ -1,6 +1,6 @@
 # Blind Bite
 
-A food agent on [ASI:One](https://asi1.ai/ai/blindbite) for people who cannot decide what to eat. Send an address and it suggests three dishes from real places nearby. You only find out which restaurant a dish comes from after you pick it.
+A food agent on [ASI:One](https://asi1.ai/ai/blindbite) for people who cannot decide what to eat. Send an address and it suggests six dishes from real places nearby. You only find out which restaurant a dish comes from after you pick it.
 
 It learns from every pick, so the suggestions fit you better over time.
 
@@ -27,7 +27,7 @@ I'm at Covent Garden, London. Something warm, not too expensive
 | `same place`, `something spicy near me` | Searches again at your last address. ASI:One does not share your location with agents |
 | `my home is 10 Example Street, London` | Saves an address as home or work, only when you ask |
 | `near home`, `I'm at work` | Searches at the saved address |
-| `1`, `2` or `3` | Reveals the restaurant |
+| `1` to `6` | Reveals the restaurant |
 | `more` | Shows other dishes |
 | `too far`, `too expensive` | Adjusts the search and remembers what matters to you |
 | `anything but sushi` | Applies to this meal only |
@@ -60,7 +60,7 @@ There is no trained model. Each dish gets a weighted sum of features scaled from
 | Time of day | Local time at the address |
 | Recent meals | Lowers dishes and cuisines you picked in the last few days |
 
-Closed places, diets, allergies and disliked ingredients are hard filters. A high score never overrides them. The third suggestion favours a cuisine it has not shown you yet. When you ask for a cuisine, dishes from that cuisine come first.
+Closed places, diets, allergies and disliked ingredients are hard filters. A high score never overrides them. The first four suggestions are the best matches. The last two explore. They favour cuisines you have not seen yet, then draw at random from the good matches with better odds for the ones you have seen least. This keeps the agent learning without ignoring your wishes. When you ask for a cuisine, dishes from that cuisine come first.
 
 | What you do | What it learns |
 | --- | --- |
