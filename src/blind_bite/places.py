@@ -185,6 +185,7 @@ def _nominatim_elements(lat: float, lon: float) -> list:
                         "name": hit["name"],
                         "cuisine": tags["cuisine"],
                         "opening_hours": tags.get("opening_hours"),
+                        "diet:halal": tags.get("diet:halal"),
                         "addr:housenumber": address.get("house_number"),
                         "addr:street": address.get("road"),
                         "addr:postcode": address.get("postcode"),

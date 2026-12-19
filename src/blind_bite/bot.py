@@ -170,10 +170,15 @@ async def _new_session(address: str, wishes: Wishes) -> dict | str:
     }
 
 
-def _no_dishes(session: dict) -> str:
+def _no_dishes(session: dict, prefs: dict) -> str:
     if session["seen"]:
         return "That is everything I can find nearby that fits. Send a new address to start over."
     return (
+    if "halal" in prefs["diets"]:
+        return (
+            "I found places nearby, but none had a dish that fits. I only count places marked as halal "
+            "on the map, and many halal places are not marked. Try another address."
+        )
         "I found places nearby, but none had a dish that fits your wishes and restrictions. "
         "Try another address or relax a wish."
     )
@@ -227,7 +232,7 @@ async def _reply(text: str, state: dict) -> str:
     _apply_session_wishes(session, wishes)
     picks = choose(session["places"], session["seen"], prefs, session, session["label"])
     if not picks:
-        return _no_dishes(session)
+        return _no_dishes(session, prefs)
     session["shown"] = [
         {"place": p.place, "cuisine": p.cuisine, "dish": p.dish.name} for p in picks
     ]
