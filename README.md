@@ -1,24 +1,103 @@
 # Blind Bite
 
-一个运行在 [ASI:One](https://asi1.ai) 上的食物推荐 Agent。用户给出地址，它推荐用户可能喜欢的菜。每道菜都来自附近真实的餐厅，但用户选择之后才会知道是哪一家。
+A food agent on [ASI:One](https://asi1.ai/ai/blindbite) for people who cannot decide what to eat. Send an address and it suggests three dishes from real places nearby. You only find out which restaurant a dish comes from after you pick it.
 
-Agent 会从每次选择中学习，推荐会越来越准。
+It learns from every pick, so the suggestions fit you better over time.
 
-> **当前状态：** v1 已能在本机完成整个对话。下面的“v1 现状”说明已经实现的部分，其余章节描述的是完整目标。
+**Try it:** open [asi1.ai/ai/blindbite](https://asi1.ai/ai/blindbite) and send:
 
-## v1 现状
+```text
+I'm at Covent Garden, London. Something warm, not too expensive
+```
 
-- 用 OpenStreetMap 实时查询地址附近的餐厅，不需要 API key。
-- 按餐厅菜系推荐**典型菜**，不是餐厅的真实菜单，消息里会提醒用户确认。
-- 按过敏原、素食或纯素、已知的营业时间过滤，再按偏好排序。
-- 过敏原只能筛查麸质、乳制品、蛋、坚果、花生、大豆、鱼、贝类和芝麻，其他的会提示用户询问餐厅。
-- 从选择、换一批和抱怨中学习偏好。`my taste` 查看偏好，`forget me` 删除全部数据。
-- 用 DeepSeek 或 Nebius Token Factory 上的模型理解用户要求。没有配置模型或模型出错时，改用关键词规则。DeepSeek 已用真实的 key 测试过，Nebius 还没有。
-- 还没有评分、忙碌程度、天气和餐后打分。
+## What it does
 
-### 运行
+- Finds restaurants within a short walk of any address, using live OpenStreetMap data.
+- Understands free text such as "anything but sushi" or "I've got a cold and want something soothing".
+- Hides the restaurant until you pick, then shows its name, address and a map link.
+- Filters out places known to be closed, dishes that break a vegetarian or vegan diet, and dishes that typically contain your allergens.
+- Says why it suggests each dish, without giving the restaurant away.
+- Learns your taste, and shows or deletes it whenever you ask.
 
-需要 [uv](https://docs.astral.sh/uv/)。复制配置文件，填好 `AGENT_SEED`，其余的值可以留空：
+## What you can say
+
+| Message | Effect |
+| --- | --- |
+| An address, with or without wishes | Starts a new search |
+| `same place`, `something spicy near me` | Searches again at your last address. ASI:One does not share your location with agents |
+| `my home is 10 Example Street, London` | Saves an address as home or work, only when you ask |
+| `near home`, `I'm at work` | Searches at the saved address |
+| `1`, `2` or `3` | Reveals the restaurant |
+| `more` | Shows other dishes |
+| `too far`, `too expensive` | Adjusts the search and remembers what matters to you |
+| `anything but sushi` | Applies to this meal only |
+| `I hate sushi`, `I love thai` | Remembered for later meals |
+| `loved it`, `it was awful` | Rates the last meal you picked |
+| `my taste` | Shows what it has learned |
+| `forget sushi`, `remove my nut allergy`, `forget home` | Removes one thing |
+| `forget me` | Deletes everything |
+
+## Limits
+
+- Dishes are **typical for the type of restaurant**, not taken from its real menu. Prices are estimates for the same reason.
+- It can screen for gluten, dairy, egg, nuts, peanut, soy, fish, shellfish and sesame. For any other allergy it tells you to ask the restaurant. Always confirm allergies with the restaurant.
+- Halal, kosher and pescatarian diets cannot be checked, and it says so.
+- Many places on OpenStreetMap have no opening hours. They are shown as "hours unknown".
+- There are no ratings, busyness or weather data yet.
+
+## How the ranking works
+
+There is no trained model. Each dish gets a weighted sum of features scaled from 0 to 1, and every user has their own weights, updated right after each message.
+
+| Dimension | Based on |
+| --- | --- |
+| Cuisine | What you picked, skipped, rated or said you like |
+| Distance | Walking time from the address |
+| Price | Your budget, or a slight lean towards cheaper food |
+| Warm, spicy, light | Your wish for this meal, otherwise your past picks |
+| Time of day | Local time at the address |
+| Recent meals | Lowers dishes and cuisines you picked in the last few days |
+
+Closed places, diets, allergies and disliked ingredients are hard filters. A high score never overrides them. The third suggestion favours a cuisine you have not tried yet, so the agent keeps learning.
+
+| What you do | What it learns |
+| --- | --- |
+| Rate a meal | The strongest signal, positive or negative |
+| Pick a dish | Strongly positive for that dish, slightly negative for the others |
+| Ask for more | Slightly negative for the cuisines shown |
+| Complain about distance or price | That dimension counts more |
+| State a lasting opinion | Stored directly |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U[ASI:One user] <-->|Chat Protocol| A[agent.py]
+    A --> B[bot.py]
+    B --> N[understand.py]
+    N --> M[Language model or keyword rules]
+    B --> P[places.py]
+    P --> O[OpenStreetMap]
+    B --> R[recommend.py]
+    D[dishes.py] --> R
+    S[(Taste per user)] <--> A
+```
+
+| File in `src/blind_bite/` | Purpose |
+| --- | --- |
+| `agent.py` | Connects to ASI:One and stores the state of each user |
+| `bot.py` | Conversation flow and replies |
+| `understand.py` | Turns a message into wishes, with a language model or keyword rules |
+| `places.py` | Looks up addresses and nearby restaurants |
+| `dishes.py` | Typical dishes and their allergens per cuisine |
+| `recommend.py` | Filters, ranking and learning |
+| `fetch_users_ping.py` | Hackathon user counter, adapted from the official [shipmas-starter](https://github.com/nerdconf/shipmas-starter) |
+
+Built with Python 3.12 and [uAgents](https://uagents.fetch.ai/docs). The language model only interprets messages. It never chooses dishes and never decides on allergies alone.
+
+## Run it
+
+You need [uv](https://docs.astral.sh/uv/). Copy the example settings and fill in `AGENT_SEED`. Everything else is optional.
 
 ```bash
 cp .env.example .env
@@ -28,168 +107,42 @@ cp .env.example .env
 uv run --env-file .env blind-bite
 ```
 
-### 代码结构
-
-代码在 `src/blind_bite/` 下，`railway.json` 是 Railway 的部署配置。
-
-| 文件 | 内容 |
+| Variable | Purpose |
 | --- | --- |
-| `agent.py` | 连接 ASI:One，读写每个用户的状态 |
-| `bot.py` | 对话流程和回复内容 |
-| `understand.py` | 用模型或关键词规则理解用户要求 |
-| `places.py` | 地址解析和附近餐厅查询 |
-| `dishes.py` | 各菜系的典型菜和过敏原 |
-| `recommend.py` | 过滤、排序和偏好学习 |
-| `fetch_users_ping.py` | 比赛的用户计数 |
+| `AGENT_SEED` | Secret that fixes the agent's address. Keep it private and do not change it |
+| `DEEPSEEK_API_KEY` | Understands messages with [DeepSeek](https://api-docs.deepseek.com) |
+| `NEBIUS_API_KEY`, `NEBIUS_MODEL_ID` | Uses [Nebius Token Factory](https://tokenfactory.nebius.com) when no DeepSeek key is set. Not tested with a real key yet |
+| `MS_PROJECT_ID`, `MS_INGEST_KEY` | Hackathon user counter |
 
-### 数据去向
+Without a model key, or when the model fails, keyword rules take over.
 
-- 用户给出的地址会发给 OpenStreetMap 的 Nominatim，坐标会发给 Overpass 查附近餐厅。Overpass 5 秒内没有结果时改用 Nominatim。
-- Nominatim 的[使用规则](https://operations.osmfoundation.org/policies/nominatim/)限制整个应用每秒最多 1 次请求，并要求缓存结果和标注数据来源，代码已按此实现。
-- 配置模型后，用户消息的原文会发给 DeepSeek 或 Nebius，餐厅信息不会。
-- 配置用户计数后，用户标识经过哈希再发给比赛平台。
-- 偏好、过敏信息和最近一次搜索保存在运行 Agent 的机器上。
+Only one copy may run with the same `AGENT_SEED`. The live agent runs on Railway and redeploys on every push to `main`. `railway.json` holds its start command, and user data is stored on a volume mounted at `/data`.
 
-## 使用流程
+## Where data goes
 
-1. 用户发送地址，也可以附上这一餐的要求，例如“想吃热的，15 英镑以内”。
-2. Agent 查找附近正在营业的餐厅，并收集它们的菜品。
-3. 去掉违反硬性条件的菜，例如含有过敏原的菜。
-4. 按用户偏好给剩下的菜排序，展示其中几道，不透露餐厅。
-5. 用户选一道菜、要求换一批，或者说明哪里不满意。
-6. 用户选定后，Agent 揭晓餐厅名称、地址和地图链接。
-7. Agent 更新用户偏好。
+- The address goes to OpenStreetMap's Nominatim, and its coordinates to Overpass. When Overpass does not answer within 5 seconds, Nominatim also supplies the restaurants.
+- Nominatim's [usage policy](https://operations.osmfoundation.org/policies/nominatim/) allows at most one request per second for the whole app and requires caching and attribution. The code follows it.
+- With a model key, the text of messages goes to DeepSeek or Nebius. Restaurant data does not.
+- With the user counter on, a hashed user ID goes to the hackathon platform.
+- Taste, allergies, recent meals, the last address and any saved home or work address are stored where the agent runs. `forget me` deletes them.
 
-### 对话示例
+Place data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 
-示例中的菜品和餐厅都是虚构的。
+## Status
 
-```text
-用户    我在示例街 10 号，想吃热的，别太贵。
+- [x] Agent Chat Protocol with a published manifest
+- [x] Registered on Agentverse as `@blindbite`
+- [x] Running in the cloud
+- [ ] Avatar, description and README on the Agentverse profile
+- [ ] Full conversation tested on ASI:One with the cloud version
 
-Agent   1. 辣味噌拉面    ££   步行 5 到 10 分钟    评分很高   现在不忙
-        2. 羊肉香饭      ££   步行 10 到 15 分钟   评分很高   现在较忙
-        3. 蘑菇烩饭      ££   步行 5 分钟以内      评分不错   现在不忙
-        选一道，我再告诉你是哪家餐厅。
+Planned: ratings and better opening hours, busyness, weather, and real menus.
 
-用户    1
+## Team
 
-Agent   来自示例拉面馆，地址是样例路 22 号。这是地图链接。
-```
+| Part | Scope | Owner |
+| --- | --- | --- |
+| Agent and learning | Conversation, ASI:One, reveal, taste, ranking | Niox1337 |
+| Data | Addresses, restaurants, dishes, ratings, busyness | Teammate |
 
-### 如何隐藏餐厅
-
-用户选择之前，Agent 不能展示餐厅的名称、地址、照片、链接或评论原文。距离和评分只显示范围，因为精确数值可能让人猜出是哪家。如果菜名里带有餐厅名，需要改写。
-
-安全优先：如果用户问到过敏原，Agent 要提醒用户在揭晓后向餐厅确认。
-
-## 推荐维度
-
-| 维度     | 含义                           | 可能的数据来源             | 优先级   |
-| -------- | ------------------------------ | -------------------------- | -------- |
-| 距离     | 从用户地址步行或乘车的时间     | Google Maps                | MVP      |
-| 菜系     | 日本菜、印度菜、意大利菜等     | Google Places              | MVP      |
-| 价格     | 价位是否符合用户预算           | Google Places              | MVP      |
-| 评分     | 结合评论数量修正后的评分       | Google Places、Tripadvisor | MVP      |
-| 营业时间 | 正在营业，并且来得及吃完       | Google Places              | MVP      |
-| 饮食限制 | 过敏、纯素、清真等             | 用户、菜单                 | MVP      |
-| 菜品特征 | 辣度、主要食材、冷热、是否油腻 | 菜单，由大模型打标签       | MVP      |
-| 忙碌程度 | 餐厅现在忙不忙                 | BestTime                   | 第二阶段 |
-| 用餐时段 | 早餐、午餐、晚餐或夜宵         | 当前时间                   | 第二阶段 |
-| 新鲜感   | 在常吃的菜和新菜之间取得平衡   | 选择记录                   | 第二阶段 |
-| 最近吃过 | 避免连续推荐同类食物           | 选择记录                   | 第二阶段 |
-| 天气     | 天冷推荐热食，天热推荐清爽的菜 | 天气 API                   | 以后     |
-| 用餐人数 | 适合一个人还是多人             | 用户                       | 以后     |
-| 用餐方式 | 堂食、自取或外卖               | 用户、Google Places        | 以后     |
-
-过敏、饮食限制和营业时间是**硬性条件**，其他维度得分再高也不能抵消。其余维度是**软性偏好**，只影响排序。缺少的数据一律按未知处理，不做猜测。
-
-## 偏好学习
-
-每个用户在每个软性维度上都有一个权重。各维度的值先统一到 0 到 1 之间，再加权求和，得到一道菜的分数：
-
-```text
-分数(用户, 菜品) = 所有维度的 权重(用户, 维度) * 值(菜品, 维度) 之和
-```
-
-| 用户行为                       | 对偏好的影响                                         |
-| ------------------------------ | ---------------------------------------------------- |
-| 选了一道菜                     | 对这道菜是强正向信号，对同时展示的其他菜是弱负向信号 |
-| 要求换一批                     | 对展示过的所有菜是弱负向信号                         |
-| 说明原因，例如“太远了”         | 明显调整对应的维度                                   |
-| 餐后打分                       | 最强的信号，可正可负                                 |
-| 直接说出偏好，例如“我讨厌香菜” | 直接保存，不需要推断                                 |
-
-- **新用户**：从默认权重开始，也可以先回答两三个简单问题。
-- **探索**：每次推荐里可以有一道用户不太熟悉的菜，让 Agent 持续学习。
-- **临时要求**：“今天想吃便宜点”这类要求只影响这一餐。
-- **用户控制**：用户可以查看、修改和删除 Agent 学到的偏好。
-
-## 系统结构
-
-```mermaid
-flowchart LR
-    U[ASI:One 用户] <-->|Chat Protocol| A[对话 Agent]
-    A --> C[查找候选菜品]
-    C --> D[(餐厅、菜单和忙碌数据)]
-    C --> R[过滤和排序]
-    P[(偏好存储)] --> R
-    R -->|菜品，餐厅已隐藏| A
-    A -->|选择和反馈| L[偏好学习]
-    L --> P
-```
-
-### 技术选型
-
-- **Agent**：Python 3.12+ 和 [uAgents](https://uagents.fetch.ai/docs)
-- **大模型**：[DeepSeek](https://api-docs.deepseek.com) 或 [Nebius Token Factory](https://tokenfactory.nebius.com) 上的模型，用于理解用户要求。填了 `DEEPSEEK_API_KEY` 就用 DeepSeek
-- **排序**：普通 Python 代码，方便测试，也能解释推荐理由
-- **存储**：v1 使用 uAgents 自带的本地存储
-
-## 发布到 ASI:One
-
-- [ ] 实现 [Agent Chat Protocol](https://docs.asi1.ai/documentation/tutorials/agent-chat-protocol) 并发布 manifest
-- [ ] 在 Agentverse 上注册，例如[通过 mailbox](https://uagents.fetch.ai/docs/agentverse/mailbox)
-- [ ] 填写 handle、头像、简介和 Agent 自己的 README（[设置指南](https://docs.agentverse.ai/v-2/documentation/agent-discovery/setup-guide.md)）
-- [ ] 保持 Agent 运行，离线时无法回复用户
-- [ ] 在 ASI:One 上测试完整对话
-
-## 路线图
-
-1. **模拟版本**：用示例数据跑通整个对话，包括揭晓餐厅
-2. **真实数据**：地址解析、餐厅、菜品和硬性条件
-3. **偏好学习**：保存偏好，每次选择后更新，支持查看和删除
-4. **上线**：忙碌数据、Agentverse 注册、在 ASI:One 上测试
-
-## 协作方式
-
-我们是两个人的团队。工作分成两部分，可以同时进行：
-
-| 部分         | 内容                                       | 负责人 |
-| ------------ | ------------------------------------------ | ------ |
-| Agent 和学习 | 对话、ASI:One、揭晓餐厅、偏好、排序        | Niox1337   |
-| 数据         | 地址解析、餐厅、菜品、忙碌程度、各维度的值 | 待定   |
-
-两部分通过同一种数据对接，也就是候选菜品。先一起确定它的格式，再各自用示例数据开发：
-
-```json
-{
-  "dish_id": "d_001",
-  "dish_name": "辣味噌拉面",
-  "features": {
-    "cuisine": "japanese",
-    "walk_minutes": 8,
-    "price_level": 2,
-    "rating": 4.5,
-    "review_count": 320,
-    "busyness": null,
-    "spice": 0.7
-  },
-  "dietary": { "vegan": false, "halal": null },
-  "hidden": { "place_id": "example", "name": "示例拉面馆" }
-}
-```
-
-`null` 表示未知。用户选择之前，`hidden` 里的内容不能发给用户，也不能发给大模型。
-
-每项改动都在单独的分支上完成，然后开 PR，由另一个人 review。API key 放在 `.env` 里，不要提交到仓库。
+Each change goes on its own branch. Keys belong in `.env` and never in the repository.
