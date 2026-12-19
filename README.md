@@ -40,11 +40,12 @@ I'm at Covent Garden, London. Something warm, not too expensive
 ## Limits
 
 - Dishes are **typical for the type of restaurant**, not taken from its real menu. Prices are estimates for the same reason.
-- It can screen for gluten, dairy, egg, nuts, peanut, soy, fish, shellfish and sesame. For any other allergy it tells you to ask the restaurant. Always confirm allergies with the restaurant.
+- It can screen for the 14 allergens that UK and EU law requires a business to declare: celery, cereals with gluten, crustaceans, egg, fish, lupin, milk, molluscs, mustard, tree nuts, peanut, sesame, soy and sulphites. For any other allergy it tells you to ask the restaurant. Always confirm allergies with the restaurant.
 - Halal dishes come only from places marked `diet:halal` on OpenStreetMap. Many halal places are not marked, so there may be few results.
 - Kosher and pescatarian diets cannot be checked, and it says so.
-- It knows 135 typical dishes from 35 cuisines. Places with any other cuisine are skipped.
-- Many places on OpenStreetMap have no opening hours. They are shown as "hours unknown".
+- It knows 174 typical dishes from 44 cuisines, and maps 94 map cuisine tags onto them. A place whose tag is still unmapped, such as `international` or `regional`, is skipped.
+- Lupin is modelled, but no dish in the set normally contains it, so a lupin allergy only adds the warning to ask the restaurant.
+- Many places on OpenStreetMap have no opening hours. Those places stay in the list, and one line under it says the hours are missing rather than repeating it on every dish.
 - There are no ratings, busyness or weather data yet.
 
 ## How the ranking works
@@ -58,7 +59,7 @@ There is no trained model. Each dish gets a weighted sum of features scaled from
 | Price | Your budget, or a slight lean towards cheaper food |
 | Warm, spicy, light | Your wish for this meal, otherwise your past picks |
 | Time of day | Local time at the address |
-| Recent meals | Lowers dishes and cuisines you picked in the last few days |
+| Recent meals | Lowers dishes and cuisines you picked in the last few days, up to a fixed cap so a favourite can be offered again |
 
 Closed places, diets, allergies and disliked ingredients are hard filters. A high score never overrides them. The first four suggestions are the best matches. The last two explore. They favour cuisines you have not seen yet, then draw at random from the good matches with better odds for the ones you have seen least. This keeps the agent learning without ignoring your wishes. When you ask for a cuisine, dishes from that cuisine come first.
 

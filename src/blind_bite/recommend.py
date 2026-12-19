@@ -23,6 +23,7 @@ NOW_LIKE_BONUS = 4.0
 DAYPART_NUDGE = 0.6
 DISH_RECENT_PENALTY = 3.0
 CUISINE_RECENT_PENALTY = 0.6
+RECENT_PENALTY_CAP = 1.5
 RECENT_SECONDS = 4 * 86400
 HISTORY_SIZE = 10
 VARIETY_MARGIN = 1.25
@@ -58,6 +59,7 @@ class Pick:
     dish: Dish
     score: float
     reason: str = ""
+    reasons: tuple = ()
 
 
 def new_prefs() -> dict:
@@ -115,7 +117,12 @@ def allowed(place: dict, dish: Dish, diets, allergies, ingredients=()) -> bool:
     """
     if place["open"] is False:
         return False
-    if dish.allergens & set(allergies) or dish.ingredients & set(ingredients):
+    blocked = set(allergies)
+    if "shellfish" in blocked:
+        # The word covers crustaceans and molluscs, so it blocks both even when a
+        # stored preference from an older version only holds "shellfish".
+        blocked.add("molluscs")
+    if dish.allergens & blocked or dish.ingredients & set(ingredients):
         return False
     wanted = set(diets) & CHECKABLE_DIETS
     if "halal" in wanted and (dish.pork or place.get("halal") is not True):
@@ -140,8 +147,14 @@ def _recent(prefs: dict, now: float) -> tuple[dict, dict]:
     return dishes, cuisines
 
 
-def score(place: dict, cuisine: str, dish: Dish, prefs: dict, session: dict, ctx: dict | None = None) -> tuple[float, str]:
-    """Weighted sum of features that are each scaled from 0 to 1, with the strongest reason that raised it."""
+def score(
+    place: dict, cuisine: str, dish: Dish, prefs: dict, session: dict, ctx: dict | None = None
+) -> tuple[float, tuple[tuple[float, str], ...]]:
+    """Weighted sum of features that are each scaled from 0 to 1, and every reason for it, strongest first.
+
+    All the reasons are returned so that one suggestion round does not repeat the
+    same sentence six times; the caller uses the best unused one.
+    """
     ctx = ctx or {}
     reasons: list[tuple[float, str]] = []
     name = cuisine_name(cuisine)
@@ -164,7 +177,7 @@ def score(place: dict, cuisine: str, dish: Dish, prefs: dict, session: dict, ctx
     price_weight = weights["price"] if budget is None else max(weights["price"], WISH_WEIGHT)
     total += price_weight * _price_fit(dish.price, budget)
     if budget is not None and dish.price <= budget:
-        reasons.append((4, "within your budget"))
+        reasons.append((4, "well within your budget" if dish.price < budget else "within your budget"))
     for trait in TRAITS:
         has = getattr(dish, trait)
         wish = session.get(trait)
@@ -183,10 +196,10 @@ def score(place: dict, cuisine: str, dish: Dish, prefs: dict, session: dict, ctx
         reasons.append((1.2, DAYPART_REASONS[daypart]))
     if dish.name in session.get("seen_dishes", ()):
         total -= REPEAT_PENALTY
-    total -= DISH_RECENT_PENALTY * ctx.get("dishes", {}).get(dish.name, 0.0)
-    total -= CUISINE_RECENT_PENALTY * min(1.0, ctx.get("cuisines", {}).get(cuisine, 0.0))
-    reason = max(reasons, key=lambda r: r[0])[1] if reasons else FALLBACK_REASON
-    return total, reason
+    recent = DISH_RECENT_PENALTY * ctx.get("dishes", {}).get(dish.name, 0.0)
+    recent += CUISINE_RECENT_PENALTY * min(1.0, ctx.get("cuisines", {}).get(cuisine, 0.0))
+    total -= min(recent, RECENT_PENALTY_CAP)
+    return total, tuple(sorted(reasons, reverse=True))
 
 
 def _mentions(text: str, name: str) -> bool:
@@ -206,8 +219,9 @@ def _candidates(places, seen, prefs, session, label, ctx) -> list[Pick]:
                 if _mentions(dish.name, place["name"].lower()):
                     continue
                 if allowed(place, dish, prefs["diets"], prefs["allergies"], ingredients):
-                    total, reason = score(place, cuisine, dish, prefs, session, ctx)
-                    picks.append(Pick(index, cuisine, dish, total, reason))
+                    total, reasons = score(place, cuisine, dish, prefs, session, ctx)
+                    reason = reasons[0][1] if reasons else FALLBACK_REASON
+                    picks.append(Pick(index, cuisine, dish, total, reason, reasons))
     return sorted(picks, key=lambda p: p.score, reverse=True)
 
 
@@ -325,6 +339,12 @@ def learn_more(prefs: dict, shown: list[dict]) -> None:
 
 
 def _nudge(prefs: dict, item: dict, cuisine_step: float, trait_step: float) -> None:
+    """Move the cuisine affinity, and the trait lean only for a trait the dish actually has.
+
+    A dish that is not spicy is no evidence that the person likes mild food, so a
+    missing trait never moves the lean. Only a trait the dish carries counts, for or
+    against depending on the sign of trait_step.
+    """
     cuisine = item["cuisine"]
     current = prefs["affinity"].get(cuisine, 0.0)
     prefs["affinity"][cuisine] = _clamp(current + cuisine_step, AFFINITY_RANGE)
@@ -332,8 +352,8 @@ def _nudge(prefs: dict, item: dict, cuisine_step: float, trait_step: float) -> N
     if dish is None:
         return
     for trait in TRAITS:
-        sign = 1 if getattr(dish, trait) else -1
-        prefs["attrs"][trait] = _clamp(prefs["attrs"][trait] + sign * trait_step, ATTRIBUTE_RANGE)
+        if getattr(dish, trait):
+            prefs["attrs"][trait] = _clamp(prefs["attrs"][trait] + trait_step, ATTRIBUTE_RANGE)
 
 
 def learn_complaints(prefs: dict, too_far: bool, too_expensive: bool) -> None:
