@@ -1,3 +1,5 @@
+import math
+import random
 import re
 from dataclasses import dataclass, replace
 
@@ -23,6 +25,9 @@ DISH_RECENT_PENALTY = 3.0
 CUISINE_RECENT_PENALTY = 0.6
 RECENT_SECONDS = 4 * 86400
 HISTORY_SIZE = 10
+VARIETY_MARGIN = 1.25
+DISHES_SHOWN = 6
+EXPLORE_FROM = 4
 RATING_STEPS = {"loved": (1.5, 0.5), "ok": (0.25, 0.0), "bad": (-1.5, -0.3)}
 TRAIT_REASONS = {
     ("warm", True): "warm, as you asked",
@@ -67,6 +72,7 @@ def new_prefs() -> dict:
         "allergy_mentioned": False,
         "ingredients": [],
         "history": [],
+        "shown": {},
         "meal": None,
         "last_address": None,
         "saved": {},
@@ -188,14 +194,13 @@ def _mentions(text: str, name: str) -> bool:
 
 
 def _candidates(places, seen, prefs, session, label, ctx) -> list[Pick]:
-    """Best allowed dish for every unseen place, highest score first."""
+    """Every allowed dish of every unseen place, highest score first."""
     avoids = (set(prefs["avoids"]) | set(session.get("now_avoids", ()))) - set(ctx["now_likes"])
     ingredients = set(prefs["ingredients"]) | set(session.get("now_ingredients", ()))
-    best = []
+    picks = []
     for index, place in enumerate(places):
         if index in seen or _mentions(label, place["name"].lower()):
             continue
-        picks = []
         for cuisine in {c for raw in place["cuisines"] if (c := canonical(raw))} - avoids:
             for dish in CUISINES[cuisine]:
                 if _mentions(dish.name, place["name"].lower()):
@@ -203,49 +208,81 @@ def _candidates(places, seen, prefs, session, label, ctx) -> list[Pick]:
                 if allowed(place, dish, prefs["diets"], prefs["allergies"], ingredients):
                     total, reason = score(place, cuisine, dish, prefs, session, ctx)
                     picks.append(Pick(index, cuisine, dish, total, reason))
-        if picks:
-            best.append(max(picks, key=lambda p: p.score))
-    return sorted(best, key=lambda p: p.score, reverse=True)
+    return sorted(picks, key=lambda p: p.score, reverse=True)
 
 
-def _take(chosen: list[Pick], pools: list[list[Pick]]) -> None:
+def _free(pool: list[Pick], chosen: list[Pick]) -> list[Pick]:
+    """Picks whose place and dish are not chosen yet."""
+    return [p for p in pool if all(p.place != c.place and p.dish != c.dish for c in chosen)]
+
+
+def _new_cuisines(free: list[Pick], chosen: list[Pick]) -> list[Pick]:
+    """The best free pick of each cuisine not chosen yet, when it is close to the best free score."""
+    best: dict[str, Pick] = {}
+    for pick in free:
+        if pick.score >= free[0].score - VARIETY_MARGIN and all(pick.cuisine != c.cuisine for c in chosen):
+            best.setdefault(pick.cuisine, pick)
+    return list(best.values())
+
+
+def _take(chosen: list[Pick], pool: list[Pick]) -> None:
     """Append the best pick, preferring a new cuisine and a new dish."""
-    rules = (
-        lambda p: all(p.cuisine != c.cuisine and p.dish != c.dish for c in chosen),
-        lambda p: all(p.dish != c.dish for c in chosen),
-        lambda p: True,
-    )
-    for rule in rules:
-        for pool in pools:
-            for pick in pool:
-                if pick not in chosen and rule(pick):
-                    chosen.append(pick)
-                    return
+    free = _free(pool, chosen) or [p for p in pool if all(p.place != c.place for c in chosen)]
+    if free:
+        chosen.append((_new_cuisines(free, chosen) or free)[0])
+
+
+def _times_shown(prefs: dict, cuisine: str) -> int:
+    """How often a cuisine was suggested, at least 1 when there is an opinion about it."""
+    return max(prefs["shown"].get(cuisine, 0), int(cuisine in prefs["affinity"] or cuisine in prefs["likes"]))
+
+
+def _explore(ranked: list[Pick], chosen: list[Pick], prefs: dict) -> Pick | None:
+    """The best good match from a cuisine that was never shown, otherwise a random good match.
+
+    The random draw has better odds for a higher score and fewer showings.
+    """
+    pool = _new_cuisines(_free(ranked, chosen), chosen)
+    if not pool:
+        return None
+    for pick in pool:
+        if not _times_shown(prefs, pick.cuisine):
+            return replace(pick, reason=NEW_REASON)
+    top = pool[0].score
+    odds = [math.exp(p.score - top) / _times_shown(prefs, p.cuisine) for p in pool]
+    return random.choices(pool, odds)[0]
 
 
 def choose(
     places: list[dict], seen, prefs: dict, session: dict, label: str = "", now: float = 0.0, daypart: str | None = None
 ) -> list[Pick]:
-    """Pick up to three dishes, the last one from a cuisine without history.
+    """Pick up to six dishes, the last two to explore cuisines that were rarely shown.
 
     Cuisines wished for this meal fill the list first.
     """
     dishes, cuisines = _recent(prefs, now)
     ctx = {"now_likes": set(session.get("now_likes", ())), "dishes": dishes, "cuisines": cuisines, "daypart": daypart}
     ranked = _candidates(places, set(seen), prefs, session, label, ctx)
-    known = set(prefs["affinity"]) | set(prefs["likes"]) | ctx["now_likes"]
-    unexplored = [p for p in ranked if p.cuisine not in known]
     chosen: list[Pick] = []
     wished = [p for p in ranked if p.cuisine in ctx["now_likes"]]
-    for pools in ([ranked], [ranked], [unexplored, ranked]):
-        _take(chosen, [wished] if len(wished) > len(chosen) else pools)
-    if len(chosen) == 3 and chosen[2] in unexplored:
-        chosen[2] = replace(chosen[2], reason=NEW_REASON)
+    for slot in range(DISHES_SHOWN):
+        if more := _free(wished, chosen):
+            _take(chosen, more)
+        elif slot >= EXPLORE_FROM and (pick := _explore(ranked, chosen, prefs)):
+            chosen.append(pick)
+        else:
+            _take(chosen, ranked)
     return chosen
 
 
+def count_shown(prefs: dict, picks: list[Pick]) -> None:
+    """Count every suggested cuisine once for this round."""
+    for cuisine in {p.cuisine for p in picks}:
+        prefs["shown"][cuisine] = prefs["shown"].get(cuisine, 0) + 1
+
+
 def learn_pick(prefs: dict, shown: list[dict], index: int, now: float) -> None:
-    """A pick is a strong positive for its cuisine and traits and a weak negative for the rest.
+    """A pick is a strong positive for its cuisine and traits and a weak negative shared by the rest.
 
     It also joins the recent history and becomes the meal that can be rated later.
     """
@@ -253,9 +290,10 @@ def learn_pick(prefs: dict, shown: list[dict], index: int, now: float) -> None:
     prefs["history"] = (prefs["history"] + [{"cuisine": chosen["cuisine"], "dish": chosen["dish"], "at": now}])[-HISTORY_SIZE:]
     prefs["meal"] = {"cuisine": chosen["cuisine"], "dish": chosen["dish"], "at": now, "rated": False, "asked": False}
     _nudge(prefs, chosen, 1.0, 0.3)
-    for other in shown[:index] + shown[index + 1 :]:
+    others = shown[:index] + shown[index + 1 :]
+    for other in others:
         if other["cuisine"] != chosen["cuisine"]:
-            _nudge(prefs, other, -0.25, -0.1)
+            _nudge(prefs, other, -0.5 / len(others), -0.2 / len(others))
 
 
 def pending_meal(prefs: dict) -> dict | None:
@@ -281,9 +319,9 @@ def learn_rating(prefs: dict, rating: str) -> str | None:
 
 
 def learn_more(prefs: dict, shown: list[dict]) -> None:
-    """Asking for more is a weak negative for the cuisines that were shown."""
+    """Asking for more is a weak negative shared by the cuisines that were shown."""
     for item in shown:
-        _nudge(prefs, item, -0.25, 0.0)
+        _nudge(prefs, item, -0.75 / len(shown), 0.0)
 
 
 def _nudge(prefs: dict, item: dict, cuisine_step: float, trait_step: float) -> None:

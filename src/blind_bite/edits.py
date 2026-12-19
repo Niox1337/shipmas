@@ -85,7 +85,8 @@ def _forget_one(item: str, allergic: bool, prefs: dict, holders: list[dict]) -> 
                 if name in prefs[key]:
                     prefs[key] = [c for c in prefs[key] if c != name]
                     removed.append(f"{label} {cuisine_name(name)}")
-            if prefs["affinity"].pop(name, None) is not None:
+            learned = prefs["affinity"].pop(name, None), prefs["shown"].pop(name, None)
+            if learned != (None, None):
                 removed.append(f"what I learned about {cuisine_name(name)}")
             if _holders_remove(holders, "now_likes", {name}) | _holders_remove(holders, "now_avoids", {name}):
                 removed.append(f"your wish about {cuisine_name(name)} for this meal")

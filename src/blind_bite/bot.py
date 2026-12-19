@@ -7,6 +7,7 @@ from . import edits
 from . import places as osm
 from .recommend import (
     choose,
+    count_shown,
     describe_taste,
     learn_complaints,
     learn_more,
@@ -32,19 +33,22 @@ MORE = re.compile(
     r"(?:more|again|next|another|something else|something different|other options|different ones|new ones|none of these)"
     r"(?: please| pls)?\W*$"
 )
-ORDINALS = {"first": 1, "one": 1, "second": 2, "two": 2, "third": 3, "three": 3}
+ORDINALS = {
+    "first": 1, "one": 1, "second": 2, "two": 2, "third": 3, "three": 3,
+    "fourth": 4, "four": 4, "fifth": 5, "five": 5, "sixth": 6, "six": 6,
+}
 PICK = re.compile(
     r"^(?:i'?ll (?:take|have|go with)|let'?s (?:go with|do)|go with|option|number|no\.?|pick|choice|dish|the)?\s*#?\s*"
-    r"([123]|first|second|third|one|two|three)(?:\s+one)?\s*(?:please|pls|thanks|thank you)?\W*$"
+    r"([1-6]|first|second|third|fourth|fifth|sixth|one|two|three|four|five|six)(?:\s+one)?\s*(?:please|pls|thanks|thank you)?\W*$"
 )
 PRICE_WORDS = {1: "inexpensive", 2: "moderately priced", 3: "on the pricey side"}
 
 INTRO = (
-    "Hi, I am Blind Bite. Send me an address and I will suggest 3 dishes from places nearby, "
+    "Hi, I am Blind Bite. Send me an address and I will suggest 6 dishes from places nearby, "
     "without telling you where they come from. Pick one and I will reveal the restaurant.\n\n"
     "Example: I'm at 10 Example Street, London. Something warm, not too expensive."
 )
-HINT = 'Reply 1, 2 or 3 to reveal a restaurant, say "more" for new dishes, or send a new address.'
+HINT = 'Reply with the number of a dish to reveal a restaurant, say "more" for new dishes, or send a new address.'
 TIMEOUT = "Sorry, that took too long. Please try again in a moment."
 NO_SAVED = (
     'I have no saved {place} address yet. Say for example "my {place} is 10 Example Street, London" '
@@ -102,8 +106,7 @@ def _suggestion(session: dict, picks, prefs: dict, unchecked) -> str:
         )
     lines += [
         "",
-        f"Reply {_numbers(len(picks))} "
-        'to reveal the restaurant, say "more" for new dishes, or tell me what to change, '
+        'Reply with the number of a dish to reveal the restaurant, say "more" for new dishes, or tell me what to change, '
         'for example "too far" or "too expensive".',
         "",
         "These are typical dishes for that kind of place, so the real menu may differ. "
@@ -343,6 +346,7 @@ async def _reply(text: str, state: dict, notify) -> str:
     session["shown"] = [
         {"place": p.place, "cuisine": p.cuisine, "dish": p.dish.name} for p in picks
     ]
+    count_shown(prefs, picks)
     session["seen"] += [p.place for p in picks]
     session["seen_dishes"] += [p.dish.name for p in picks]
     session["picked"] = False
