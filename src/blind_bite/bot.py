@@ -67,7 +67,6 @@ MAP_DOWN = "Maps are unavailable. Please try again."
 NOT_FOUND = "I couldn’t find that address. Check the spelling and add the city."
 CREDIT = (
     'Photos show typical dishes. Type "list" for their names. '
-    "Places © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors"
 )
 ENJOY = "Enjoy your meal! Tell me how it was afterwards."
 

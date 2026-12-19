@@ -141,7 +141,7 @@ Only one copy may run with the same `AGENT_SEED`. The live agent runs on Railway
 ## Where data goes
 
 - OpenStreetMap’s Nominatim receives the search address. Overpass receives coordinates. Nominatim also supplies nearby results if Overpass fails. The agent caches address and place lookups in memory.
-- Choice photos load from Wikimedia Commons. The first successful suggestion shows a typical dish notice and OpenStreetMap credit. The agent remembers that it showed them.
+- Choice photos load from Wikimedia Commons. The first successful suggestion shows a typical dish notice. The agent remembers that it showed it.
 - On a pick, the FSA receives the restaurant coordinates. The agent matches business names locally and caches the rating lookup in memory.
 - With `GOOGLE_MAPS_API_KEY` set, Google Places receives the restaurant name and coordinates at the same time as the FSA lookup. A matched photo request sends its resource name. Both calls use the credential in a header. The photo URL and author credit go into the outgoing chat. The agent neither caches Google results nor saves them in user state.
 - Following the map link sends the restaurant name and coordinates to Google Maps. Walking directions include only the restaurant coordinates, and Google Maps starts them from the device location when it is available. These links are part of the chat even without a photo.
