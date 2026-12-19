@@ -3,18 +3,19 @@
 import asyncio
 import os
 import unittest
+from collections import Counter
 from datetime import datetime
 from unittest import mock
 from zoneinfo import ZoneInfo
 
 from blind_bite import bot, places
 from blind_bite.dishes import ALIASES, CUISINES, canonical
-from blind_bite.recommend import allowed, choose, new_prefs
-from blind_bite.understand import ALLERGENS
+from blind_bite.recommend import allowed, choose, learn_pick, new_prefs
+from blind_bite.understand import ALLERGENS, keywords
 
 UTC = ZoneInfo("UTC")
 LONDON = (51.5074, -0.1278)
-ANIMAL_ALLERGENS = {"dairy", "egg", "fish", "shellfish"}
+ANIMAL_ALLERGENS = {"dairy", "egg", "fish", "shellfish", "molluscs"}
 
 
 def at(hour: int, minute: int = 0) -> datetime:
@@ -49,7 +50,7 @@ class DishData(unittest.TestCase):
                         self.assertIn("vegetarian", dish.diet)
                         self.assertFalse(dish.allergens & ANIMAL_ALLERGENS)
                     if "vegetarian" in dish.diet:
-                        self.assertFalse(dish.allergens & {"fish", "shellfish"})
+                        self.assertFalse(dish.allergens & {"fish", "shellfish", "molluscs"})
                         self.assertFalse(dish.pork)
 
     def test_every_cuisine_has_dishes_and_aliases_resolve(self):
@@ -146,6 +147,92 @@ class HalalTag(unittest.TestCase):
         self.assertTrue(all("vegan" in p.dish.diet for p in picks))
 
 
+class Allergens(unittest.TestCase):
+    """The 14 allergens UK and EU law requires, and the umbrella words people use."""
+
+    def test_all_fourteen_are_modelled(self):
+        self.assertEqual(len(ALLERGENS), 14)
+        for name in ("celery", "mustard", "lupin", "molluscs", "sulphites"):
+            self.assertIn(name, ALLERGENS)
+
+    def test_the_word_shellfish_covers_crustaceans_and_molluscs(self):
+        self.assertEqual(keywords("I am allergic to shellfish").allergies, {"shellfish", "molluscs"})
+        self.assertEqual(keywords("I cannot eat prawns").allergies, {"shellfish", "molluscs"})
+        self.assertEqual(keywords("no mussels, I have a mollusc allergy").allergies, {"molluscs"})
+
+    def test_molluscs_are_a_hard_filter(self):
+        moules = next(d for d in CUISINES["seafood"] if d.name == "Moules frites")
+        self.assertEqual(moules.allergens, {"molluscs", "dairy", "sulphites"})
+        self.assertFalse(allowed(place(), moules, [], ["molluscs"]))
+        self.assertFalse(allowed(place(), moules, [], ["shellfish"]))
+        self.assertTrue(allowed(place(), moules, [], []))
+
+    def test_a_dislike_of_celery_filters_like_any_ingredient(self):
+        soup = next(d for d in CUISINES["french"] if d.name == "French onion soup")
+        self.assertIn("celery", soup.ingredients)
+        self.assertFalse(allowed(place(), soup, [], [], ["celery"]))
+
+
+class CuisineCoverage(unittest.TestCase):
+    """Values OpenStreetMap really uses, each of which used to drop a whole restaurant."""
+
+    REAL_TAGS = (
+        "asian", "east_asian", "asian_fusion", "bubble_tea", "boba", "noodle", "noodles",
+        "mediterranean", "donut", "doughnut", "gelato", "ice_cream", "salad", "juice",
+        "pie_and_mash", "pasty", "tex-mex", "peruvian", "argentinian", "brazilian",
+        "african", "nigerian", "english", "arab", "falafel", "hotpot", "bagel",
+        "barbecue", "cake", "pizza", "sushi",
+    )
+    NEW_CUISINES = (
+        "asian", "bubble_tea", "noodle", "mediterranean", "dessert",
+        "salad", "pie_shop", "latin_american", "african",
+    )
+
+    def test_every_common_map_tag_resolves_to_dishes(self):
+        for tag in self.REAL_TAGS:
+            with self.subTest(tag=tag):
+                self.assertIsNotNone(canonical(tag), tag)
+
+    def test_the_new_cuisines_have_enough_dishes(self):
+        for cuisine in self.NEW_CUISINES:
+            with self.subTest(cuisine=cuisine):
+                self.assertGreaterEqual(len(CUISINES[cuisine]), 3)
+
+
+class Learning(unittest.TestCase):
+    def test_a_pick_only_learns_traits_the_dish_actually_has(self):
+        prefs = new_prefs()
+        shown = [{"place": 0, "cuisine": "burger", "dish": "Cheeseburger"}]
+        learn_pick(prefs, shown, 0, 0.0)
+        self.assertAlmostEqual(prefs["attrs"]["warm"], 0.3)
+        self.assertEqual(prefs["attrs"]["spicy"], 0.0, "a dish without chilli is no evidence for mild food")
+        self.assertEqual(prefs["attrs"]["light"], 0.0)
+
+    def test_a_bad_rating_lowers_only_the_traits_the_dish_had(self):
+        prefs = new_prefs()
+        prefs["attrs"] = {"warm": 0.0, "spicy": 0.0, "light": 0.0}
+        shown = [{"place": 0, "cuisine": "burger", "dish": "Cheeseburger"}]
+        learn_pick(prefs, shown, 0, 0.0)
+        from blind_bite.recommend import _nudge
+
+        _nudge(prefs, shown[0], -1.5, -0.3)
+        self.assertLess(prefs["attrs"]["warm"], 0.3)
+        self.assertEqual(prefs["attrs"]["spicy"], 0.0)
+        self.assertEqual(prefs["attrs"]["light"], 0.0)
+
+    def test_a_recent_meal_can_never_erase_a_taste(self):
+        """A dish eaten yesterday is at most RECENT_PENALTY_CAP worse, so learned taste still shows."""
+        from blind_bite.recommend import RECENT_PENALTY_CAP, score
+
+        dish = CUISINES["burger"][0]
+        spot = place("Test Place", ("burger",))
+        session = {"budget": None}
+        fresh = score(spot, "burger", dish, new_prefs(), session, {"dishes": {}, "cuisines": {}})[0]
+        yesterday = {"dishes": {dish.name: 0.75}, "cuisines": {"burger": 0.75}}
+        eaten = score(spot, "burger", dish, new_prefs(), session, yesterday)[0]
+        self.assertAlmostEqual(fresh - eaten, RECENT_PENALTY_CAP)
+
+
 class Conversation(unittest.TestCase):
     """The whole chat with a fake map, no network and no AI model."""
 
@@ -191,6 +278,34 @@ class Conversation(unittest.TestCase):
         pool = [place("Alpha Grill", ("turkish",)), place("Beta Noodles", ("ramen",))]
         replies, _ = self.run_chat(pool, "I'm at 10 Example Street, London. I only eat halal")
         self.assertIn("none had a dish that fits", replies[0])
+
+    def test_the_heading_repeats_the_address_the_person_typed(self):
+        pool = [place("Alpha Grill", ("turkish",))]
+        replies, _ = self.run_chat(pool, "I'm at 10 Example Street, London")
+        self.assertIn("near 10 Example Street, London:", replies[0])
+        self.assertNotIn("Royal Opera", replies[0])
+
+    def test_unknown_hours_are_said_once_not_once_per_dish(self):
+        pool = [place("Alpha Grill", ("turkish",), open_=None), place("Beta Noodles", ("ramen",), open_=None)]
+        replies, _ = self.run_chat(pool, "I'm at 10 Example Street, London")
+        self.assertNotIn("hours not listed", replies[0])
+        self.assertEqual(replies[0].count("Opening hours are not on OpenStreetMap"), 1)
+
+    def test_one_round_does_not_repeat_a_single_reason(self):
+        walks = [3.0, 3.0, 4.0, 12.0, 13.0, 14.0]
+        cuisines = ["italian", "thai", "mexican", "greek", "indian", "korean"]
+        pool = [
+            place(f"Place {index}", (cuisine,), walk)
+            for index, (cuisine, walk) in enumerate(zip(cuisines, walks))
+        ]
+        prefs = new_prefs()
+        picks = choose(pool, [], prefs, {"budget": 2}, "")
+        text = bot._suggestion({"label": "Soho", "places": pool}, picks, prefs, set())
+        lines = [line for line in text.splitlines() if line[:1].isdigit()]
+        self.assertEqual(len(lines), 6)
+        reasons = [line.rsplit(", ", 1)[-1].rstrip(")") for line in lines]
+        self.assertGreaterEqual(len(set(reasons)), 3, reasons)
+        self.assertLessEqual(max(Counter(reasons).values()), 4, reasons)
 
 
 if __name__ == "__main__":
