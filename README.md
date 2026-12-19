@@ -1,8 +1,8 @@
 # Blind Bite
 
-A food agent on [ASI:One](https://asi1.ai/ai/blindbite) for people who cannot decide what to eat. Send an address and it suggests six dishes from real places nearby. You only find out which restaurant a dish comes from after you pick it.
+A food agent on [ASI:One](https://asi1.ai/ai/blindbite) for people who cannot decide what to eat. Send an address, look at six photos and pick the one that makes you hungry. Only then do you find out which nearby restaurant it leads to.
 
-It learns from every pick, so the suggestions fit you better over time.
+It learns from every pick, so the photos fit you better over time.
 
 **Try it:** open [asi1.ai/ai/blindbite](https://asi1.ai/ai/blindbite) and send:
 
@@ -12,42 +12,44 @@ I'm at Covent Garden, London. Something warm, not too expensive
 
 ## What it does
 
-- Finds restaurants within a short walk of any address, using live OpenStreetMap data.
+- Finds restaurants within 1,200 metres of any address, using live OpenStreetMap data.
+- Shows up to six photos and nothing else. No names, prices or distances, so you choose with your eyes.
+- Reveals the restaurant after the pick, with the walking time, a button for walking directions, its official food hygiene rating when one can be matched and a Google Maps photo when a key is set.
 - Understands free text such as "anything but sushi" or "I've got a cold and want something soothing".
-- Hides the restaurant until you pick, then shows its name, address, walking time, its official food hygiene rating when one can be matched, a map link and walking directions.
-- Filters out places that are closed or close before you could finish a meal, dishes that break a vegetarian, vegan or halal diet, and dishes that typically contain your allergens.
-- Says why it suggests each dish, without giving the restaurant away.
+- Leaves out closed places, dishes that break a vegetarian, vegan or halal diet and dishes that typically contain your allergens.
 - Learns your taste, and shows or deletes it whenever you ask.
+
+If the photos do not appear, type `list` for the dish names and reply with a number.
 
 ## What you can say
 
 | Message | Effect |
 | --- | --- |
-| An address, with or without wishes | Starts a new search |
-| `same place`, `something spicy near me` | Searches again at your last address. ASI:One does not share your location with agents |
-| `my home is 10 Example Street, London` | Saves an address as home or work, only when you ask |
+| `help` | Shows how to start |
+| `10 Example Street, London` | Searches nearby. Add wishes such as `warm and cheap` |
+| `same place`, `something spicy near me` | Uses the last address. The agent cannot see your current location |
+| `my home is 10 Example Street, London`, `save this as work` | Saves a named address or the last address |
 | `near home`, `I'm at work` | Searches at the saved address |
-| `1` to `6` | Reveals the restaurant |
-| `more` | Shows other dishes |
-| `too far`, `too expensive` | Adjusts the search and remembers what matters to you |
-| `anything but sushi` | Applies to this meal only |
-| `I hate sushi`, `I love thai` | Remembered for later meals |
-| `loved it`, `it was awful` | Rates the last meal you picked |
-| `my taste` | Shows what it has learned |
-| `forget sushi`, `remove my nut allergy`, `forget home` | Removes one thing |
-| `forget me` | Deletes everything |
+| `list` | Shows numbered dish names without the restaurants |
+| `1` to `6` | Reveals the place behind that photo in the current round |
+| `more` | Looks for other dishes at places you have not seen in this search |
+| `too far`, `too expensive` | Gives distance or price more weight |
+| `anything but sushi` | Avoids sushi for this meal |
+| `I hate sushi`, `I love Thai` | Remembers a preference for later meals |
+| `I'm vegan`, `I'm allergic to peanuts` | Saves a diet or allergy and screens typical dishes |
+| `loved it`, `it was ok`, `it was awful` | Rates the last meal once |
+| `my taste` | Shows stored preferences, recent picks and addresses |
+| `forget sushi`, `remove my nut allergy`, `forget home`, `forget my address` | Removes a preference, allergy, saved place or last address |
+| `forget me` | Deletes your agent state, including the first suggestion flag |
 
 ## Limits
 
-- Dishes are **typical for the type of restaurant**, not taken from its real menu. Prices are estimates for the same reason.
-- It can screen for the 14 allergens that UK and EU law requires a business to declare: celery, cereals with gluten, crustaceans, egg, fish, lupin, milk, molluscs, mustard, tree nuts, peanut, sesame, soy and sulphites. For any other allergy it tells you to ask the restaurant. Always confirm allergies with the restaurant.
-- Halal dishes come only from places marked `diet:halal` on OpenStreetMap. Many halal places are not marked, so there may be few results.
-- Kosher and pescatarian diets cannot be checked, and it says so.
-- It knows 174 typical dishes from 44 cuisines, and maps 94 map cuisine tags onto them. A place whose tag is still unmapped, such as `international` or `regional`, is skipped.
-- Lupin is modelled, but no dish in the set normally contains it, so a lupin allergy only adds the warning to ask the restaurant.
-- Many places on OpenStreetMap have no opening hours. Those places stay in the list, and one line under it says the hours are missing rather than repeating it on every dish.
-- Hygiene ratings come from the Food Standards Agency, are only shown when a place is matched by name within 120 m, and cover England, Wales and Northern Ireland. Scotland reports pass or fail instead, so it shows nothing. In central London about two places in three can be matched.
-- There are no user ratings, busyness or weather data. None of them has a free and lawful source we can use.
+- **Check the menu and allergens with the restaurant.** Dishes and photos illustrate the cuisine. They do not confirm what is on the menu, the ingredients, cross-contamination or the price.
+- Only dishes in `PHOTOS` qualify. Missing photos, unmapped cuisines and restrictions can leave fewer than six choices. Wikimedia filenames can identify food if you inspect the image URL.
+- The search keeps up to 100 nearby places. Walking time uses straight-line distance multiplied by 1.3 at 80 metres per minute. Actual routes vary. Places marked closed on arrival or during a 45-minute meal are excluded. If hours are unknown, the reveal tells you to check.
+- Vegetarian and vegan filters use typical ingredients. Halal requires a place tagged `diet:halal=yes` or `diet:halal=only` and a dish without pork. Kosher and pescatarian requests cannot be checked.
+- Allergy screening covers celery, dairy, egg, fish, gluten, lupin, molluscs, mustard, tree nuts, peanuts, sesame, shellfish, soy and sulphites. Other allergies are unchecked. No dish in the current set lists lupin.
+- Both optional lookups require a name score of at least 0.88 within 120 metres of the mapped restaurant. A close match can still be wrong. Only numeric Food Standards Agency (FSA) ratings from 0 to 5 appear. A missing match or failed lookup leaves out that item.
 
 ## How the ranking works
 
@@ -62,7 +64,7 @@ There is no trained model. Each dish gets a weighted sum of features scaled from
 | Time of day | Local time at the address |
 | Recent meals | Lowers dishes and cuisines you picked in the last few days, up to a fixed cap so a favourite can be offered again |
 
-Closed places, diets, allergies and disliked ingredients are hard filters. A high score never overrides them. The first four suggestions are the best matches. The last two explore. They favour cuisines you have not seen yet, then draw at random from the good matches with better odds for the ones you have seen least. This keeps the agent learning without ignoring your wishes. When you ask for a cuisine, dishes from that cuisine come first.
+Missing photos, known closures, supported dietary restrictions, known allergens and disliked ingredients rule out dishes before scoring. A high score never overrides them. The first four suggestions are the best matches. The last two explore. They favour cuisines you have not seen yet, then draw at random from the good matches with better odds for the ones you have seen least. This keeps the agent learning without ignoring your wishes. When you ask for a cuisine, dishes from that cuisine come first.
 
 | What you do | What it learns |
 | --- | --- |
@@ -82,8 +84,12 @@ flowchart LR
     N --> M[Language model or keyword rules]
     B --> P[places.py]
     P --> O[OpenStreetMap]
+    P --> F[Food Standards Agency]
+    P --> G[Google Places when configured]
     B --> R[recommend.py]
     D[dishes.py] --> R
+    H[photos.py] --> B
+    H --> R
     S[(Taste per user)] <--> A
 ```
 
@@ -92,8 +98,9 @@ flowchart LR
 | `agent.py` | Connects to ASI:One and stores the state of each user |
 | `bot.py` | Conversation flow and replies |
 | `understand.py` | Turns a message into wishes, with a language model or keyword rules |
-| `places.py` | Looks up addresses, nearby restaurants and their hygiene ratings |
+| `places.py` | Looks up addresses, restaurants, hygiene ratings and optional restaurant photos |
 | `dishes.py` | Typical dishes and their allergens per cuisine |
+| `photos.py` | Wikimedia Commons links for dishes with CC0 or public domain photos |
 | `recommend.py` | Filters, ranking and learning |
 | `edits.py` | Rules for removing single preferences and saving places |
 | `fetch_users_ping.py` | Hackathon user counter, adapted from the official [shipmas-starter](https://github.com/nerdconf/shipmas-starter) |
@@ -117,11 +124,13 @@ uv run --env-file .env blind-bite
 | `AGENT_SEED` | Secret that fixes the agent's address. Keep it private and do not change it |
 | `DEEPSEEK_API_KEY` | Understands messages with [DeepSeek](https://api-docs.deepseek.com) |
 | `NEBIUS_API_KEY`, `NEBIUS_MODEL_ID` | Uses [Nebius Token Factory](https://tokenfactory.nebius.com) when no DeepSeek key is set. Not tested with a real key yet |
-| `MS_PROJECT_ID`, `MS_INGEST_KEY` | Hackathon user counter |
+| `GOOGLE_MAPS_API_KEY` | Optional Google Places Text Search and Place Photos access for restaurant photos. Walking links work without it |
+| `MS_PROJECT_ID`, `MS_INGEST_KEY` | Enable the hackathon user counter together |
+| `MS_USERS_ENDPOINT` | Overrides the counter endpoint |
 
 Without a model key, or when the model fails, keyword rules take over.
 
-The tests need no network and no keys:
+The tests run offline without credentials.
 
 ```bash
 uv run python -m unittest discover -s tests
@@ -131,12 +140,14 @@ Only one copy may run with the same `AGENT_SEED`. The live agent runs on Railway
 
 ## Where data goes
 
-- The address goes to OpenStreetMap's Nominatim, and its coordinates to Overpass. When Overpass does not answer within 5 seconds, Nominatim also supplies the restaurants.
-- When a restaurant is revealed, its name and coordinates go to the Food Standards Agency's food hygiene rating API, which needs no key and covers only the UK. The rating is cached in memory for the life of the process.
-- Nominatim's [usage policy](https://operations.osmfoundation.org/policies/nominatim/) allows at most one request per second for the whole app and requires caching and attribution. The code follows it.
-- With a model key, the text of messages goes to DeepSeek or Nebius. Restaurant data does not.
-- With the user counter on, a hashed user ID goes to the hackathon platform.
-- Taste, allergies, recent meals, the last address and any saved home or work address are stored where the agent runs. `forget me` deletes them.
+- OpenStreetMap’s Nominatim receives the search address. Overpass receives coordinates. Nominatim also supplies nearby results if Overpass fails. The agent caches address and place lookups in memory.
+- Choice photos load from Wikimedia Commons. The first successful suggestion shows a typical dish notice and OpenStreetMap credit. The agent remembers that it showed them.
+- On a pick, the FSA receives the restaurant coordinates. The agent matches business names locally and caches the rating lookup in memory.
+- With `GOOGLE_MAPS_API_KEY` set, Google Places receives the restaurant name and coordinates at the same time as the FSA lookup. A matched photo request sends its resource name. Both calls use the credential in a header. The photo URL and author credit go into the outgoing chat. The agent neither caches Google results nor saves them in user state.
+- Following the map link sends the restaurant name and coordinates to Google Maps. Walking directions include the restaurant coordinates and, when available, the search origin. These links are part of the chat even without a photo.
+- With a language model configured, messages sent for interpretation go to DeepSeek or Nebius and can include addresses and dietary details. Button selections and `list` are handled locally.
+- The optional counter receives a project ID, channel and hashed sender ID.
+- The agent stores preferences, restrictions, meal history, saved addresses and search state per sender. Search state includes the address, coordinates, nearby places and current round. `forget me` clears this state. It does not delete messages from ASI:One.
 
 Place data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Food hygiene ratings © Food Standards Agency, published under the [Open Government Licence](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 
