@@ -94,18 +94,43 @@ def _label(display_name: str) -> str:
     return ", ".join(part.strip() for part in display_name.split(",")[:3])
 
 
+def _user_label(address: str) -> str:
+    """What the person typed, trimmed, instead of the map service's long display name."""
+    parts = [part.strip() for part in address.split(",") if part.strip()]
+    return ", ".join(parts[:2])[:60].strip(" ,")
+
+
+def _reason(pick, used: set) -> str:
+    """The strongest reason for a pick that this round has not used for another dish."""
+    for text in (pick.reason,) + tuple(text for _, text in getattr(pick, "reasons", ())):
+        if text and text not in used:
+            used.add(text)
+            return text
+    return pick.reason
+
+
 def _suggestion(session: dict, picks, prefs: dict, unchecked) -> str:
     opening = "Here is 1 dish" if len(picks) == 1 else f"Here are {len(picks)} dishes"
     lines = [f"{opening} near {session['label']}:", ""]
+    used: set = set()
+    unlisted = 0
     for number, pick in enumerate(picks, 1):
         place = session["places"][pick.place]
-        hours = "open now" if place["open"] else "hours unknown"
-        lines.append(
-            f"{number}. {pick.dish.name} ({PRICE_WORDS[pick.dish.price]}, "
-            f"{_walk_words(place['walk_minutes'])}, {hours}, {pick.reason})"
-        )
+        parts = [PRICE_WORDS[pick.dish.price], _walk_words(place["walk_minutes"])]
+        if place["open"]:
+            parts.append("open now")
+        else:
+            unlisted += 1
+        parts.append(_reason(pick, used))
+        lines.append(f"{number}. {pick.dish.name} ({', '.join(parts)})")
+    lines.append("")
+    if unlisted:
+        lines += [
+            "Opening hours are not on OpenStreetMap for "
+            f"{'this place' if unlisted == 1 else f'{unlisted} of these places'}, so check before you go.",
+            "",
+        ]
     lines += [
-        "",
         'Reply with the number of a dish to reveal the restaurant, say "more" for new dishes, or tell me what to change, '
         'for example "too far" or "too expensive".',
         "",
@@ -208,7 +233,8 @@ async def _new_session(address: str, notify) -> dict | str:
     pool.sort(key=lambda p: p["walk_minutes"])
     return {
         "address": address,
-        "label": _label(name),
+        "label": _user_label(address) or _label(name),
+        "found": _label(name),
         "origin": [lat, lon],
         "places": pool[:MAX_PLACES],
         "seen": [],
@@ -340,7 +366,11 @@ async def _reply(text: str, state: dict, notify) -> str:
     daypart = None
     if session.get("origin"):
         daypart = await asyncio.to_thread(osm.daypart, *session["origin"])
-    picks = choose(session["places"], session["seen"], prefs, session, session["label"], now, daypart)
+    picks = choose(
+        session["places"], session["seen"], prefs, session,
+        " ".join(part for part in (session.get("label", ""), session.get("found", "")) if part),
+        now, daypart,
+    )
     if not picks:
         return _paragraphs(rated, _no_dishes(session, prefs))
     session["shown"] = [
