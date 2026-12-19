@@ -50,7 +50,7 @@ CUISINE_WORDS = [
     (r"sushi", "sushi"),
     (r"chinese", "chinese"),
     (r"cantonese|dim sum", "cantonese"),
-    (r"indian|curry|curries", "indian"),
+    (r"indian|pakistani|bangladeshi|curry|curries", "indian"),
     (r"thai", "thai"),
     (r"korean", "korean"),
     (r"vietnamese|pho", "vietnamese"),
@@ -69,6 +69,12 @@ CUISINE_WORDS = [
     (r"american|bbq", "american"),
     (r"coffee|cafe|café|brunch|breakfast", "coffee_shop"),
     (r"greek|souvlaki", "greek"),
+    (r"caribbean|jamaican|jerk chicken", "caribbean"),
+    (r"portuguese", "portuguese"),
+    (r"persian|iranian", "persian"),
+    (r"polish|pierogi", "polish"),
+    (r"nepalese|nepali|momos?", "nepalese"),
+    (r"malaysian|indonesian|laksa|satay", "malaysian"),
 ]
 INGREDIENT_WORDS = [
     (r"beef|mince", "beef"),
@@ -108,7 +114,8 @@ ALLERGEN_WORDS = [
     (r"eggs?", {"egg"}),
     (r"soy|soya", {"soy"}),
     (r"fish", {"fish"}),
-    (r"shellfish|prawns?|shrimps?|crab|lobster|seafood", {"shellfish"}),
+    (r"shellfish|prawns?|shrimps?|crab|lobster", {"shellfish"}),
+    (r"seafood", {"fish", "shellfish"}),
     (r"sesame", {"sesame"}),
 ]
 DIET_WORDS = [
@@ -396,7 +403,7 @@ SYSTEM_PROMPT = (
     '"address" (string or null, only a real street address or place name the person is at, '
     'never "near me", "here", "home", "work" or "the same place", no wishes), '
     '"budget" (1 cheap, 2 moderate or not too expensive, 3 expensive, or null), '
-    '"likes" and "avoids" (lists of cuisines from: ' + ", ".join(sorted(CUISINES)) + "), "
+    '"likes" and "avoids" (lists of cuisines from: ' + ", ".join(sorted(set(CUISINES) - DIETS)) + "), "
     "only for a lasting opinion such as love, hate, never, always or my favourite, "
     '"now_likes" and "now_avoids" (lists of cuisines from the same list) for a wish about this meal only, '
     'such as "I want thai", "anything but sushi" or "no pizza today", '
@@ -465,7 +472,7 @@ def _names(value, allowed) -> set:
 def _cuisines(value) -> set:
     if not isinstance(value, list):
         return set()
-    return {c for v in value if isinstance(v, str) and (c := canonical(v))}
+    return {c for v in value if isinstance(v, str) and (c := canonical(v))} - DIETS
 
 
 def _foods(value) -> set:

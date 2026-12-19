@@ -40,7 +40,7 @@ DAYPART_REASONS = {
 }
 FALLBACK_REASON = "a good match nearby"
 NEW_REASON = "new for you"
-CHECKABLE_DIETS = {"vegetarian", "vegan"}
+CHECKABLE_DIETS = {"vegetarian", "vegan", "halal"}
 TRAITS = ("warm", "spicy", "light")
 ALLERGEN_NAMES = {"nuts": "tree nuts", "peanut": "peanuts", "egg": "eggs"}
 CUISINE_NAMES = {"fish_and_chips": "fish and chips", "steak_house": "steakhouse", "coffee_shop": "cafe food"}
@@ -103,12 +103,18 @@ def unchecked_diets(diets) -> list[str]:
 
 
 def allowed(place: dict, dish: Dish, diets, allergies, ingredients=()) -> bool:
-    """Hard filters: a known closed place, an unmet diet, a typical allergen or a disliked ingredient rule a dish out."""
+    """Hard filters: a known closed place, an unmet diet, a typical allergen or a disliked ingredient rule a dish out.
+
+    Halal needs a place that OSM tags as halal and a dish without pork. A place with no tag is not assumed halal.
+    """
     if place["open"] is False:
         return False
     if dish.allergens & set(allergies) or dish.ingredients & set(ingredients):
         return False
-    return all(d in dish.diet for d in set(diets) & CHECKABLE_DIETS)
+    wanted = set(diets) & CHECKABLE_DIETS
+    if "halal" in wanted and (dish.pork or place.get("halal") is not True):
+        return False
+    return all(d in dish.diet for d in wanted - {"halal"})
 
 
 def _price_fit(price: int, budget: int | None) -> float:
