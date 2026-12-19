@@ -302,7 +302,7 @@ async def _reply(text: str, state: dict, notify) -> str:
             address, note = saved, f"Searching near your saved {wishes.place} address, {saved}."
         else:
             blocked = NO_SAVED.format(place=wishes.place)
-    elif not address and wishes.reuse:
+    elif not address and wishes.reuse and not wishes.too_far:
         last = prefs["last_address"] or (session or {}).get("address")
         if last:
             address, note = last, f"Using your last address, {last}. Send a new address if you have moved."

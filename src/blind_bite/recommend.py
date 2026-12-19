@@ -23,7 +23,7 @@ DISH_RECENT_PENALTY = 3.0
 CUISINE_RECENT_PENALTY = 0.6
 RECENT_SECONDS = 4 * 86400
 HISTORY_SIZE = 10
-RATING_STEPS = {"loved": (1.5, 0.5), "ok": (0.25, 0.0), "bad": (-1.5, -0.5)}
+RATING_STEPS = {"loved": (1.5, 0.5), "ok": (0.25, 0.0), "bad": (-1.5, -0.3)}
 TRAIT_REASONS = {
     ("warm", True): "warm, as you asked",
     ("warm", False): "not a hot dish, as you asked",
@@ -147,7 +147,7 @@ def score(place: dict, cuisine: str, dish: Dish, prefs: dict, session: dict, ctx
         reasons.append((5, f"{name}, as you asked"))
     elif cuisine in prefs["likes"]:
         reasons.append((3, f"you like {name}"))
-    elif affinity >= 2.0:
+    elif sum(item["cuisine"] == cuisine for item in prefs["history"]) >= 2 and affinity >= 0.75:
         reasons.append((2.5, f"you often pick {name}"))
     elif affinity >= 0.75:
         reasons.append((2, f"you picked {name} before"))
@@ -226,16 +226,19 @@ def _take(chosen: list[Pick], pools: list[list[Pick]]) -> None:
 def choose(
     places: list[dict], seen, prefs: dict, session: dict, label: str = "", now: float = 0.0, daypart: str | None = None
 ) -> list[Pick]:
-    """Pick up to three dishes, the last one from a cuisine without history."""
+    """Pick up to three dishes, the last one from a cuisine without history.
+
+    Cuisines wished for this meal fill the list first.
+    """
     dishes, cuisines = _recent(prefs, now)
     ctx = {"now_likes": set(session.get("now_likes", ())), "dishes": dishes, "cuisines": cuisines, "daypart": daypart}
     ranked = _candidates(places, set(seen), prefs, session, label, ctx)
     known = set(prefs["affinity"]) | set(prefs["likes"]) | ctx["now_likes"]
     unexplored = [p for p in ranked if p.cuisine not in known]
     chosen: list[Pick] = []
-    for _ in range(2):
-        _take(chosen, [ranked])
-    _take(chosen, [unexplored, ranked])
+    wished = [p for p in ranked if p.cuisine in ctx["now_likes"]]
+    for pools in ([ranked], [ranked], [unexplored, ranked]):
+        _take(chosen, [wished] if len(wished) > len(chosen) else pools)
     if len(chosen) == 3 and chosen[2] in unexplored:
         chosen[2] = replace(chosen[2], reason=NEW_REASON)
     return chosen

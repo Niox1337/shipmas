@@ -82,7 +82,7 @@ INGREDIENT_WORDS = [
     (r"chicken", "chicken"),
     (r"lamb|mutton", "lamb"),
     (r"duck", "duck"),
-    (r"fish|salmon|tuna|cod|anchov(?:y|ies)", "fish"),
+    (r"fish|salmon|tuna|cod|anchov(?:y|ies)|seafood", "fish"),
     (r"shellfish|prawns?|shrimps?|crab|lobster|mussels?|clams?|oysters?|scallops?|seafood", "shellfish"),
     (r"eggs?", "egg"),
     (r"cheese", "cheese"),
@@ -143,13 +143,13 @@ CLAUSE_SPLIT = re.compile(
 )
 LIST_FILLER = re.compile(r"\b(?:and|or|nor|also|even|too|plus|the|some|a|an|more)\b|&")
 REUSE = re.compile(
-    r"\b(?:same (?:place|spot|location|address|area)|(?:near|around|close to|by|next to|round) (?:me|here|my location)"
+    r"\b(?:same (?:place|spot|location|address|area)(?! (?:was|were|is))|(?:near|around|close to|by|next to|round) (?:me|here|my location)"
     r"|nearby|near here|around here|round here|where i am|where i was|(?:my|the) (?:current )?location"
-    r"|current location|last (?:place|address|location)|here again)\b"
+    r"|current location|last (?:place|address|location)(?! (?:was|were|is))|here again)\b"
 )
 PLACE_REF = re.compile(
     r"\b(?:(?:i'?m|i am|we'?re|we are)\s+(?:at\s+|in\s+)?(?:my\s+)?"
-    r"|(?:at|near|around|close to|next to|by|from|to|in)\s+(?:my\s+)?)"
+    r"|(?:at|near|around|close to|next to|by|in)\s+(?:my\s+)?)"
     r"(home|work|(?:the |my )?office)\b(?![-'\w])",
     re.I,
 )
@@ -165,16 +165,16 @@ ALLERGY_CUE = re.compile(
 STRONG_ALLERGY_CUE = re.compile(r"allerg|intoleran|coeliac|celiac|\bfree\b|-free|can'?t|cannot|don'?t eat|sensitiv")
 LIST_CUE = re.compile(r"allerg|intoleran|coeliac|celiac|can'?t (?:eat|have)|cannot (?:eat|have)|don'?t eat")
 _SUBJECT = (
-    r"(?:(?:it|that|this|the (?:meal|food|dish)|everything|they)(?: was| were| is|'s)?\s+"
+    r"(?:(?:it|that|this|the (?:meal|food|dish)|everything|they)\s+(?:was|were|tasted)\s+"
     r"(?:(?:really|very|so|quite|pretty|absolutely|just|a bit|rather)\s+)?)"
 )
 _INTENSE = r"(?:(?:really|very|so|quite|absolutely)\s+)?"
 RATINGS = (
     (
         "loved",
+        r"(?:i )?(?:loved|enjoyed|liked) it",
         r"great|amazing|delicious|fantastic|excellent|lovely|tasty|yummy|wonderful|brilliant|superb|perfect"
-        r"|(?:i )?(?:loved|enjoyed|liked|love) it",
-        r"good|nice|not bad|enjoyable",
+        r"|good|nice|not bad|enjoyable",
     ),
     ("ok", r"(?!)", r"ok|okay|fine|alright|so-?so|meh|average|decent|mediocre|nothing special"),
     (
@@ -184,7 +184,7 @@ RATINGS = (
         r"bad|not good|not great|poor|not nice|not tasty|not for me|too salty|too greasy|no good",
     ),
 )
-RATING_CUE = re.compile(r"\b(?:was|were|it|that|those|ate|had|enjoyed|loved|liked|hated|disliked)\b")
+RATING_CUE = re.compile(r"\b(?:was|were|wasn't|weren't|tasted|ate|had|enjoyed|loved|liked|hated|disliked|did not|didn't)\b")
 STREET_TYPES = (
     r"street|st|road|rd|avenue|ave|lane|ln|square|sq|place|court|row|gardens|way|"
     r"market|circus|bridge|hill|park|crescent|terrace|close|drive|walk"
@@ -240,7 +240,8 @@ def _candidate(segment: str) -> str | None:
 
 def is_vague(address: str) -> bool:
     """True for phrases such as "near me" or "home" that name no real place."""
-    return all(word in VAGUE_WORDS for word in re.findall(r"[a-z']+", address.lower()))
+    words = re.findall(r"\w[\w']*", address.lower())
+    return bool(words) and all(word in VAGUE_WORDS for word in words)
 
 
 def _reference(address: str) -> tuple[str | None, bool]:
@@ -344,7 +345,7 @@ def keywords(text: str) -> Wishes:
         for pattern, _ in CUISINE_WORDS:
             bare = re.compile(rf"\b(?:{pattern})\b{NOT_STREET}").sub(" ", bare)
         if ALLERGY_CUE.search(bare):
-            casual = TEMPORARY.search(clause) is not None and STRONG_ALLERGY_CUE.search(bare) is None
+            casual = TEMPORARY.search(clause) is not None and STRONG_ALLERGY_CUE.search(low) is None
             for pattern, names in ALLERGEN_WORDS:
                 match = re.search(rf"\b(?:{pattern})\b", bare)
                 if match and not (casual and _is_ingredient(match.group())):
@@ -534,7 +535,7 @@ async def understand(text: str) -> Wishes:
     wishes.unchecked |= rules.unchecked
     wishes.reuse |= rules.reuse
     wishes.place = wishes.place or rules.place
-    wishes.rating = rules.rating or (wishes.rating if RATING_CUE.search(text.lower()) else None)
+    wishes.rating = rules.rating or (wishes.rating if RATING_CUE.search(text.lower().replace("\u2019", "'")) else None)
     wishes.diets |= rules.diets
     wishes.allergies |= rules.allergies
     wishes.allergy_mentioned |= rules.allergy_mentioned
