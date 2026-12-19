@@ -1,6 +1,7 @@
 import difflib
 import json
 import math
+import os
 import re
 import threading
 import time
@@ -251,7 +252,10 @@ def nearby(lat: float, lon: float) -> list[dict]:
         if "lat" not in center or "lon" not in center:
             continue
         plat, plon = float(center["lat"]), float(center["lon"])
-        walk_minutes = _distance_m(lat, lon, plat, plon) * DETOUR_FACTOR / WALK_M_PER_MIN
+        distance = _distance_m(lat, lon, plat, plon)
+        if distance > RADIUS_M:
+            continue
+        walk_minutes = distance * DETOUR_FACTOR / WALK_M_PER_MIN
         cuisines = [c.strip().lower() for c in tags.get("cuisine", "").split(";")]
         places.append(
             {
@@ -304,21 +308,25 @@ def _hygiene_rows(lat: float, lon: float) -> list:
     return rows if isinstance(rows, list) else []
 
 
-def _best_hygiene(name: str, lat: float, lon: float, rows) -> dict | None:
-    """The rating of the row that is certainly this place, or None when none is."""
+def _best_match(name: str, lat: float, lon: float, candidates) -> dict | None:
+    """Choose the strongest name match within the distance limit."""
     best, best_score = None, 0.0
-    for row in rows or ():
-        geo = row.get("geocode") or {}
+    for row, business, geo in candidates:
         try:
             metres = _distance_m(lat, lon, float(geo["latitude"]), float(geo["longitude"]))
         except (KeyError, TypeError, ValueError):
             continue
-        if metres > FSA_METRES:
-            continue
-        score = _name_score(name, str(row.get("BusinessName") or ""))
-        if score > best_score:
-            best, best_score = row, score
-    if best is None or best_score < FSA_MIN_SCORE:
+        if metres <= FSA_METRES:
+            score = _name_score(name, business)
+            if score > best_score:
+                best, best_score = row, score
+    return best if best_score >= FSA_MIN_SCORE else None
+
+
+def _best_hygiene(name: str, lat: float, lon: float, rows) -> dict | None:
+    candidates = ((row, str(row.get("BusinessName") or ""), row.get("geocode")) for row in rows or ())
+    best = _best_match(name, lat, lon, candidates)
+    if not best:
         return None
     rating = str(best.get("RatingValue") or "").strip()
     if rating not in FSA_RATINGS:
@@ -337,3 +345,46 @@ def hygiene(name: str, lat: float, lon: float) -> dict | None:
     except Exception:
         return None
     return _best_hygiene(name, lat, lon, rows)
+
+
+def google_photo(name: str, lat: float, lon: float) -> dict | None:
+    """Fetch a credited photo for the matched restaurant without caching it."""
+    key = os.environ.get("GOOGLE_MAPS_API_KEY")
+    if not key:
+        return None
+    base = "https://places.googleapis.com/v1"
+    try:
+        circle = {"center": {"latitude": lat, "longitude": lon}, "radius": 150}
+        query = {"textQuery": name, "pageSize": 3, "locationBias": {"circle": circle}}
+        search = urllib.request.Request(
+            f"{base}/places:searchText",
+            data=json.dumps(query).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "X-Goog-FieldMask": "places.displayName,places.location,places.photos",
+            },
+        )
+        search.add_unredirected_header("X-Goog-Api-Key", key)
+        results = _fetch_json(search, 3)
+        candidates = (
+            (row, row["displayName"]["text"], row["location"])
+            for row in results["places"] if row.get("photos")
+        )
+        best = _best_match(name, lat, lon, candidates)
+        if not best:
+            return None
+        photo = next(p for p in best["photos"] if p.get("name") and p.get("authorAttributions"))
+        credit = photo["authorAttributions"][0]
+        author, author_url = credit["displayName"], credit["uri"]
+        if author_url.startswith("//"):
+            author_url = "https:" + author_url
+        if not author.strip() or not author_url.startswith("https://"):
+            return None
+        media = urllib.request.Request(f"{base}/{photo['name']}/media?maxWidthPx=800&skipHttpRedirect=true")
+        media.add_unredirected_header("X-Goog-Api-Key", key)
+        url = _fetch_json(media, 3)["photoUri"]
+        if not url.startswith("https://"):
+            return None
+        return {"url": url, "author": author, "author_url": author_url}
+    except Exception:
+        return None
