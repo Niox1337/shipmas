@@ -67,7 +67,8 @@ def _label(display_name: str) -> str:
 
 
 def _suggestion(session: dict, picks, prefs: dict) -> str:
-    lines = [f"Here are {len(picks)} dishes near {session['label']}:", ""]
+    opening = "Here is 1 dish" if len(picks) == 1 else f"Here are {len(picks)} dishes"
+    lines = [f"{opening} near {session['label']}:", ""]
     for number, pick in enumerate(picks, 1):
         place = session["places"][pick.place]
         hours = "open now" if place["open"] else "hours unknown"
@@ -125,7 +126,7 @@ def _reveal(session: dict, index: int) -> str:
     minutes = max(1, round(place["walk_minutes"]))
     lines.append(f"About {minutes} min walk from {session['label']}.")
     lines += [
-        "\n".join(_map_links(place, session.get("origin"))),
+        *_map_links(place, session.get("origin")),
         "The dish is typical for this kind of place, so please check the menu and ask about allergens.",
         'Want something else? Say "more" or send a new address.',
     ]
@@ -173,12 +174,12 @@ async def _new_session(address: str, wishes: Wishes) -> dict | str:
 def _no_dishes(session: dict, prefs: dict) -> str:
     if session["seen"]:
         return "That is everything I can find nearby that fits. Send a new address to start over."
-    return (
     if "halal" in prefs["diets"]:
         return (
             "I found places nearby, but none had a dish that fits. I only count places marked as halal "
             "on the map, and many halal places are not marked. Try another address."
         )
+    return (
         "I found places nearby, but none had a dish that fits your wishes and restrictions. "
         "Try another address or relax a wish."
     )
@@ -200,7 +201,7 @@ async def _reply(text: str, state: dict) -> str:
     if pick and session and session["shown"]:
         index = ORDINALS.get(pick.group(1)) or int(pick.group(1))
         if index > len(session["shown"]):
-            return f"I only showed {len(session['shown'])} dishes. Reply with a number from 1 to {len(session['shown'])}."
+            return f"That number is not on the list. Please reply {_numbers(len(session['shown']))}."
         if not session["picked"]:
             learn_pick(prefs, session["shown"], index - 1)
             session["picked"] = True

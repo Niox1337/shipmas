@@ -137,7 +137,7 @@ def _open_for_meal(
             change = opening.next_change(change)
     except Exception:
         return None
-    return not (change is not None and change < arrival + timedelta(minutes=MEAL_MINUTES))
+    return True
 
 
 def _halal(tags: dict) -> bool | None:
