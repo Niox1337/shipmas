@@ -13,7 +13,11 @@ DEEPSEEK_MODEL = "deepseek-flash"
 NEBIUS_URL = "https://api.tokenfactory.nebius.com/v1/chat/completions"
 MODEL_TIMEOUT = 6
 DIETS = {"vegetarian", "vegan", "halal", "kosher", "pescatarian"}
-ALLERGENS = {"gluten", "dairy", "egg", "nuts", "peanut", "soy", "fish", "shellfish", "sesame"}
+# The 14 allergens that UK and EU law requires a food business to declare.
+ALLERGENS = {
+    "celery", "dairy", "egg", "fish", "gluten", "lupin", "molluscs", "mustard",
+    "nuts", "peanut", "sesame", "shellfish", "soy", "sulphites",
+}
 
 
 @dataclass
@@ -75,6 +79,16 @@ CUISINE_WORDS = [
     (r"polish|pierogi", "polish"),
     (r"nepalese|nepali|momos?", "nepalese"),
     (r"malaysian|indonesian|laksa|satay", "malaysian"),
+    (r"asian|pan[- ]asian", "asian"),
+    (r"bubble ?tea|boba|milk tea", "bubble_tea"),
+    (r"noodles?|udon", "noodle"),
+    (r"mediterranean", "mediterranean"),
+    (r"desserts?|doughnuts?|donuts?|gelato|ice cream|waffles?|crepes?|cake|macaroons?", "dessert"),
+    (r"salads?|poke", "salad"),
+    (r"pie and mash|pies?|past(?:y|ies)", "pie_shop"),
+    (r"peruvian|argentinian|brazilian|cuban|latin american", "latin_american"),
+    (r"african|nigerian|ghanaian|ethiopian|kenyan", "african"),
+    (r"english|irish|scottish", "british"),
 ]
 INGREDIENT_WORDS = [
     (r"beef|mince", "beef"),
@@ -87,6 +101,7 @@ INGREDIENT_WORDS = [
     (r"eggs?", "egg"),
     (r"cheese", "cheese"),
     (r"mushrooms?", "mushroom"),
+    (r"celery|celeriac", "celery"),
     (r"coriander|cilantro", "coriander"),
     (r"onions?", "onion"),
     (r"garlic", "garlic"),
@@ -102,7 +117,7 @@ INGREDIENT_WORDS = [
     (r"coconut", "coconut"),
 ]
 UNCHECKED_WORDS = (
-    r"celery|cucumbers?|ginger|carrots?|broccoli|liver|capers|cabbage|avocados?|spinach|courgettes?|"
+    r"cucumbers?|ginger|carrots?|broccoli|liver|capers|cabbage|avocados?|spinach|courgettes?|"
     r"sweetcorn|pineapple|truffles?|offal|mint|parsley|dill|cinnamon"
 )
 ALLERGEN_WORDS = [
@@ -114,9 +129,16 @@ ALLERGEN_WORDS = [
     (r"eggs?", {"egg"}),
     (r"soy|soya", {"soy"}),
     (r"fish", {"fish"}),
-    (r"shellfish|prawns?|shrimps?|crab|lobster", {"shellfish"}),
-    (r"seafood", {"fish", "shellfish"}),
+    (r"molluscs?|mollusks?|mussels?|oysters?|scallops?|clams?|squid|calamari|octopus", {"molluscs"}),
+    # People say "shellfish" for both crustaceans and molluscs, so the word
+    # removes both; the two are kept apart in the dish data.
+    (r"shellfish|crustaceans?|prawns?|shrimps?|crab|lobster|crayfish", {"shellfish", "molluscs"}),
+    (r"seafood", {"fish", "shellfish", "molluscs"}),
     (r"sesame", {"sesame"}),
+    (r"celery|celeriac", {"celery"}),
+    (r"mustard", {"mustard"}),
+    (r"lupin|lupine", {"lupin"}),
+    (r"sulphites?|sulfites?|sulphur dioxide|sulfur dioxide", {"sulphites"}),
 ]
 DIET_WORDS = [
     (r"vegetarian|veggie", "vegetarian"),
