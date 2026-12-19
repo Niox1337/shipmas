@@ -14,8 +14,8 @@ I'm at Covent Garden, London. Something warm, not too expensive
 
 - Finds restaurants within a short walk of any address, using live OpenStreetMap data.
 - Understands free text such as "anything but sushi" or "I've got a cold and want something soothing".
-- Hides the restaurant until you pick, then shows its name, address and a map link.
-- Filters out places known to be closed, dishes that break a vegetarian or vegan diet, and dishes that typically contain your allergens.
+- Hides the restaurant until you pick, then shows its name, address, walking time, a map link and walking directions.
+- Filters out places that are closed or close before you could finish a meal, dishes that break a vegetarian, vegan or halal diet, and dishes that typically contain your allergens.
 - Says why it suggests each dish, without giving the restaurant away.
 - Learns your taste, and shows or deletes it whenever you ask.
 
@@ -41,7 +41,9 @@ I'm at Covent Garden, London. Something warm, not too expensive
 
 - Dishes are **typical for the type of restaurant**, not taken from its real menu. Prices are estimates for the same reason.
 - It can screen for gluten, dairy, egg, nuts, peanut, soy, fish, shellfish and sesame. For any other allergy it tells you to ask the restaurant. Always confirm allergies with the restaurant.
-- Halal, kosher and pescatarian diets cannot be checked, and it says so.
+- Halal dishes come only from places marked `diet:halal` on OpenStreetMap. Many halal places are not marked, so there may be few results.
+- Kosher and pescatarian diets cannot be checked, and it says so.
+- It knows 135 typical dishes from 35 cuisines. Places with any other cuisine are skipped.
 - Many places on OpenStreetMap have no opening hours. They are shown as "hours unknown".
 - There are no ratings, busyness or weather data yet.
 
@@ -58,7 +60,7 @@ There is no trained model. Each dish gets a weighted sum of features scaled from
 | Time of day | Local time at the address |
 | Recent meals | Lowers dishes and cuisines you picked in the last few days |
 
-Closed places, diets, allergies and disliked ingredients are hard filters. A high score never overrides them. The third suggestion favours a cuisine you have not tried yet, so the agent keeps learning.
+Closed places, diets, allergies and disliked ingredients are hard filters. A high score never overrides them. The third suggestion favours a cuisine it has not shown you yet. When you ask for a cuisine, dishes from that cuisine come first.
 
 | What you do | What it learns |
 | --- | --- |
@@ -91,6 +93,7 @@ flowchart LR
 | `places.py` | Looks up addresses and nearby restaurants |
 | `dishes.py` | Typical dishes and their allergens per cuisine |
 | `recommend.py` | Filters, ranking and learning |
+| `edits.py` | Rules for removing single preferences and saving places |
 | `fetch_users_ping.py` | Hackathon user counter, adapted from the official [shipmas-starter](https://github.com/nerdconf/shipmas-starter) |
 
 Built with Python 3.12 and [uAgents](https://uagents.fetch.ai/docs). The language model only interprets messages. It never chooses dishes and never decides on allergies alone.
@@ -116,6 +119,12 @@ uv run --env-file .env blind-bite
 
 Without a model key, or when the model fails, keyword rules take over.
 
+The tests need no network and no keys:
+
+```bash
+uv run python -m unittest discover -s tests
+```
+
 Only one copy may run with the same `AGENT_SEED`. The live agent runs on Railway and redeploys on every push to `main`. `railway.json` holds its start command, and user data is stored on a volume mounted at `/data`.
 
 ## Where data goes
@@ -136,7 +145,7 @@ Place data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contribut
 - [ ] Avatar, description and README on the Agentverse profile
 - [ ] Full conversation tested on ASI:One with the cloud version
 
-Planned: ratings and better opening hours, busyness, weather, and real menus.
+Planned: restaurant ratings, busyness, weather, and real menus.
 
 ## Team
 
