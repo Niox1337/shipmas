@@ -51,7 +51,8 @@ If the photos do not appear, type `list` for the dish names and reply with a num
 - The search keeps up to 100 nearby places. Walking time uses straight-line distance multiplied by 1.3 at 80 metres per minute. Actual routes vary. Places marked closed on arrival or during a 45-minute meal are excluded. If hours are unknown, the reveal tells you to check.
 - Vegetarian and vegan filters use typical ingredients. Halal requires a place tagged `diet:halal=yes` or `diet:halal=only` and a dish without pork. Kosher and pescatarian requests cannot be checked.
 - Allergy screening covers celery, dairy, egg, fish, gluten, lupin, molluscs, mustard, tree nuts, peanuts, sesame, shellfish, soy and sulphites. Other allergies are unchecked. No dish in the current set lists lupin.
-- Both optional lookups require a name score of at least 0.88 within 120 metres of the mapped restaurant. A close match can still be wrong. Only numeric Food Standards Agency (FSA) ratings from 0 to 5 appear. A missing match or failed lookup leaves out that item.
+- Both optional lookups require a name score of at least 0.88 within 120 metres of the mapped restaurant. A close match can still be wrong. Only numeric Food Standards Agency (FSA) ratings from 0 to 5 appear. A missing match or failed lookup leaves out that item, and outside Britain no FSA call is made.
+- One answer is capped at 14 seconds. If nothing has been sent after 2.5 seconds, a short line says it is still checking, and a timeout ends with a message asking to try again.
 
 ## How the ranking works
 

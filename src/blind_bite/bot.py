@@ -29,6 +29,8 @@ from .understand import Wishes, is_vague, keywords, understand
 
 DEADLINE_SECONDS = 14
 NOTIFY_SECONDS = 3
+SLOW_ACK_SECONDS = 2.5
+SLOW_ACK = "Still checking…"
 MEAL_QUESTION_AFTER_SECONDS = 3600
 MAX_PLACES = 100
 POOR_HYGIENE = 2
@@ -483,10 +485,29 @@ def _has_wishes(wishes: Wishes) -> bool:
 async def reply(text: str, state: dict, notify=None) -> str:
     """Answer one user message and update the JSON-serialisable state in place.
 
-    The optional async callback notify(text) sends an early message when a place search starts.
+    The optional async callback notify(text) sends an early message when a place search starts,
+    and one line if the answer is slow enough that silence would look like a stall.
     Choices and reveals leave their card in state["card"].
     """
+    heard = False
+
+    async def say(early: str) -> None:
+        nonlocal heard
+        heard = True
+        await _notify(notify, early)
+
+    async def watchdog() -> None:
+        await asyncio.sleep(SLOW_ACK_SECONDS)
+        if not heard:
+            await say(SLOW_ACK)
+
+    task = asyncio.create_task(watchdog()) if notify is not None else None
     try:
-        return await asyncio.wait_for(_reply(text, state, notify), DEADLINE_SECONDS)
+        return await asyncio.wait_for(
+            _reply(text, state, say if notify is not None else None), DEADLINE_SECONDS
+        )
     except asyncio.TimeoutError:
         return TIMEOUT
+    finally:
+        if task is not None:
+            task.cancel()

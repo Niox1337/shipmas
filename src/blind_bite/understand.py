@@ -568,6 +568,14 @@ async def understand(text: str) -> Wishes:
     wishes.unchecked |= rules.unchecked
     wishes.reuse |= rules.reuse
     wishes.place = wishes.place or rules.place
+    # A model that leaves a wish empty must not make the person say it twice.
+    if not wishes.address and not wishes.reuse and rules.address:
+        wishes.address = rules.address
+    if wishes.budget is None:
+        wishes.budget = rules.budget
+    for mood in ("warm", "spicy", "light"):
+        if getattr(wishes, mood) is None:
+            setattr(wishes, mood, getattr(rules, mood))
     wishes.rating = rules.rating or (wishes.rating if RATING_CUE.search(text.lower().replace("\u2019", "'")) else None)
     wishes.diets |= rules.diets
     wishes.allergies |= rules.allergies

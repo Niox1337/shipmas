@@ -8,7 +8,7 @@ from datetime import datetime
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from blind_bite import bot, places
+from blind_bite import bot, places, understand
 from blind_bite.dishes import ALIASES, CUISINES, canonical
 from blind_bite.photos import PHOTOS
 from blind_bite.recommend import allowed, choose, learn_pick, new_prefs
@@ -269,6 +269,10 @@ class Hygiene(unittest.TestCase):
         rows = [self.row("Greggs", rating="AwaitingInspection")]
         self.assertIsNone(places._best_hygiene("Greggs", 51.5, -0.12, rows))
 
+    def test_outside_britain_no_call_is_made(self):
+        self.assertFalse(places._in_britain(30.27, -97.74))
+        self.assertTrue(places._in_britain(51.51, -0.12))
+
 
 class RestaurantPhoto(unittest.TestCase):
     @mock.patch.dict(os.environ, GOOGLE_MAPS_API_KEY="")
@@ -484,6 +488,44 @@ class Conversation(unittest.TestCase):
         self.assertIn("ginger", answer)
         self.assertIn("marked halal", self.send("I'm in Soho, London. I only eat halal"))
         self.assertNotIn("card", self.state)
+
+
+    def test_a_slow_answer_says_something_first(self):
+        heard = []
+
+        async def slow(text, state, notify):
+            await asyncio.sleep(0.2)
+            return "done"
+
+        async def note(text):
+            heard.append(text)
+
+        with mock.patch.object(bot, "_reply", slow), \
+                mock.patch.object(bot, "SLOW_ACK_SECONDS", 0.05):
+            self.assertEqual(asyncio.run(bot.reply("hello", {}, note)), "done")
+        self.assertEqual(heard, [bot.SLOW_ACK])
+
+    def test_a_quick_answer_adds_no_second_message(self):
+        heard = []
+
+        async def quick(text, state, notify):
+            return "done"
+
+        async def note(text):
+            heard.append(text)
+
+        with mock.patch.object(bot, "_reply", quick):
+            asyncio.run(bot.reply("hello", {}, note))
+        self.assertEqual(heard, [])
+
+    def test_a_wish_the_model_missed_survives(self):
+        empty = {"address": None, "budget": None, "spicy": None, "warm": None, "light": None}
+        with mock.patch.object(understand, "_provider", return_value=("u", "k", "m", {})), \
+                mock.patch.object(understand, "_call_model", return_value=empty):
+            wishes = asyncio.run(understand.understand("spicy lunch near Covent Garden for about $15"))
+        self.assertEqual(wishes.address, "Covent Garden")
+        self.assertEqual(wishes.budget, 2)
+        self.assertTrue(wishes.spicy)
 
 
 if __name__ == "__main__":

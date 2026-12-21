@@ -334,12 +334,19 @@ def _best_hygiene(name: str, lat: float, lon: float, rows) -> dict | None:
     return {"rating": int(rating), "date": str(best.get("RatingDate") or "")[:10]}
 
 
+def _in_britain(lat: float, lon: float) -> bool:
+    """True inside the area the Food Standards Agency covers, so no call is wasted abroad."""
+    return 49.8 <= lat <= 60.9 and -8.7 <= lon <= 2.0
+
+
 @lru_cache(CACHE_SIZE)
 def hygiene(name: str, lat: float, lon: float) -> dict | None:
     """Food hygiene rating of one restaurant, or None when it cannot be matched.
 
     Only 0 to 5 counts. Scotland reports pass or fail instead, so those places show nothing.
     """
+    if not _in_britain(lat, lon):
+        return None
     try:
         rows = _hygiene_rows(lat, lon)
     except Exception:
