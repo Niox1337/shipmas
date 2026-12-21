@@ -31,6 +31,8 @@ DEADLINE_SECONDS = 14
 NOTIFY_SECONDS = 3
 MEAL_QUESTION_AFTER_SECONDS = 3600
 MAX_PLACES = 100
+POOR_HYGIENE = 2
+HYGIENE_ROUNDS = 3
 MENTION = re.compile(r"^(?:\s*(?:@\S+|agent1q\w+)[\s,:]*)+", re.I)
 GREETING = re.compile(r"^(?:hi|hello|hey|hiya|help|start|menu|what can you do|who are you|\?)\W*$")
 FORGET = re.compile(r"^(?:please\s+)?(?:forget|delete|remove|erase)\s+(?:me|everything(?: about me)?|(?:all (?:of )?)?my data)\W*$")
@@ -159,6 +161,16 @@ def _card_choice(text: str, session: dict | None) -> str | None:
     if re.fullmatch("[1-6]", number) and int(number) <= len(session["shown"]):
         return number
     return ""
+
+
+async def _poor_hygiene(places: list, picks) -> list[int]:
+    """Indexes of picked places whose matched hygiene rating is POOR_HYGIENE or lower."""
+    found = await asyncio.gather(
+        *(asyncio.to_thread(osm.hygiene, places[p.place]["name"], places[p.place]["lat"], places[p.place]["lon"])
+          for p in picks),
+        return_exceptions=True,
+    )
+    return [p.place for p, info in zip(picks, found) if isinstance(info, dict) and info["rating"] <= POOR_HYGIENE]
 
 
 def _hygiene_label(info: dict) -> str:
@@ -397,11 +409,14 @@ async def _reply(text: str, state: dict, notify) -> str:
     daypart = None
     if session.get("origin"):
         daypart = await asyncio.to_thread(osm.daypart, *session["origin"])
-    picks = choose(
-        session["places"], session["seen"], prefs, session,
-        " ".join(part for part in (session.get("label", ""), session.get("found", "")) if part),
-        now, daypart,
-    )
+    label = " ".join(part for part in (session.get("label", ""), session.get("found", "")) if part)
+    for _ in range(HYGIENE_ROUNDS):
+        picks = choose(session["places"], session["seen"] + session.setdefault("poor", []), prefs, session, label, now, daypart)
+        poor = await _poor_hygiene(session["places"], picks)
+        if not poor:
+            break
+        session["poor"] += poor
+        picks = [p for p in picks if p.place not in poor]
     if not picks:
         return _paragraphs(rated, _no_dishes(session, prefs))
     session["shown"] = [

@@ -408,6 +408,15 @@ class Conversation(unittest.TestCase):
         self.assertEqual(self.state["session"]["budget"], 2)
         self.assertEqual(self.send(spicier["action"]["selection"]), bot.OLD_CARD)
 
+    def test_places_with_a_poor_hygiene_rating_are_replaced(self):
+        self.nearby.return_value = [place("Dirty", walk=1), place("Clean", walk=9)]
+        self.hygiene.side_effect = lambda name, lat, lon: {"rating": 1 if name == "Dirty" else 4}
+        self.send("Soho, London")
+        shown = [self.state["session"]["places"][item["place"]]["name"] for item in self.state["session"]["shown"]]
+        self.assertEqual(shown, ["Clean"])
+        self.hygiene.side_effect = lambda name, lat, lon: {"rating": 2}
+        self.assertIn("No matches nearby", self.send("Covent Garden, London"))
+
     def test_an_amount_sets_the_budget_and_stays_out_of_the_address(self):
         wishes = keywords("Spicy lunch near Covent Garden for about $15")
         self.assertEqual((wishes.address, wishes.budget, wishes.spicy), ("Covent Garden", 2, True))
@@ -458,11 +467,11 @@ class Conversation(unittest.TestCase):
 
     def test_photo_failure_does_not_hide_the_rating_or_directions(self):
         self.photo.side_effect = TimeoutError()
-        self.hygiene.return_value = {"rating": 0}
+        self.hygiene.return_value = {"rating": 3}
         self.send("Soho, London")
         answer = self.send("1")
         self.assertIn("Alpha Grill", answer)
-        self.assertIn("0/5", answer)
+        self.assertIn("3/5", answer)
         self.assertIn("travelmode=walking", answer)
         self.assertNotIn("Google Maps", answer)
         self.assertNotIn("image", json.dumps(self.state["card"]))
