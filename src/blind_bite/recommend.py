@@ -3,7 +3,7 @@ import random
 import re
 from dataclasses import dataclass
 
-from .dishes import CUISINES, MEAL_FIT, Dish, canonical
+from .dishes import CUISINES, MEAL_FIT, UK_ONLY, Dish, canonical
 from .photos import PHOTOS
 
 DEFAULT_WEIGHTS = {
@@ -168,8 +168,12 @@ def _mentions(text: str, name: str) -> bool:
     return re.search(rf"\b{re.escape(name)}\b", text.lower()) is not None
 
 
-def _candidates(places, seen, prefs, session, label, ctx) -> list[Pick]:
-    """Every allowed dish of every unseen place, highest score first."""
+def _candidates(places, seen, prefs, session, label, ctx, uk_menu: bool = True) -> list[Pick]:
+    """Every allowed dish of every unseen place, highest score first.
+
+    Outside Britain the British-only dishes are left out, so a place abroad never
+    offers a chip butty.
+    """
     avoids = (set(prefs["avoids"]) | set(session.get("now_avoids", ()))) - set(ctx["now_likes"])
     ingredients = set(prefs["ingredients"]) | set(session.get("now_ingredients", ()))
     picks = []
@@ -179,6 +183,8 @@ def _candidates(places, seen, prefs, session, label, ctx) -> list[Pick]:
         for cuisine in {c for raw in place["cuisines"] if (c := canonical(raw))} - avoids:
             for dish in CUISINES[cuisine]:
                 if dish.name not in PHOTOS or _mentions(dish.name, place["name"].lower()):
+                    continue
+                if not uk_menu and dish.name in UK_ONLY:
                     continue
                 if allowed(place, dish, prefs["diets"], prefs["allergies"], ingredients):
                     total = score(place, cuisine, dish, prefs, session, ctx)
@@ -224,15 +230,23 @@ def _explore(ranked: list[Pick], chosen: list[Pick], prefs: dict) -> Pick | None
 
 
 def choose(
-    places: list[dict], seen, prefs: dict, session: dict, label: str = "", now: float = 0.0, daypart: str | None = None
+    places: list[dict],
+    seen,
+    prefs: dict,
+    session: dict,
+    label: str = "",
+    now: float = 0.0,
+    daypart: str | None = None,
+    uk_menu: bool = True,
 ) -> list[Pick]:
     """Pick up to six dishes, the last two to explore cuisines that were rarely shown.
 
-    Cuisines wished for this meal fill the list first.
+    Cuisines wished for this meal fill the list first. uk_menu False hides the
+    British-only dishes, for addresses outside Britain.
     """
     dishes, cuisines = _recent(prefs, now)
     ctx = {"now_likes": set(session.get("now_likes", ())), "dishes": dishes, "cuisines": cuisines, "daypart": daypart}
-    ranked = _candidates(places, set(seen), prefs, session, label, ctx)
+    ranked = _candidates(places, set(seen), prefs, session, label, ctx, uk_menu)
     chosen: list[Pick] = []
     for slot in range(DISHES_SHOWN):
         free = _free(ranked, chosen)

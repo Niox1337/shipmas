@@ -339,6 +339,11 @@ def _in_britain(lat: float, lon: float) -> bool:
     return 49.8 <= lat <= 60.9 and -8.7 <= lon <= 2.0
 
 
+def in_britain(lat: float, lon: float) -> bool:
+    """Public form of _in_britain, for the menu choice and the credit line."""
+    return _in_britain(lat, lon)
+
+
 @lru_cache(CACHE_SIZE)
 def hygiene(name: str, lat: float, lon: float) -> dict | None:
     """Food hygiene rating of one restaurant, or None when it cannot be matched.

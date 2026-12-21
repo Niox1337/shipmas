@@ -305,6 +305,23 @@ CUISINES = {
     ],
 }
 
+# Dishes that only make sense on a British menu. Outside Britain they read as a
+# mistake, so the picker skips them there; every cuisine above keeps at least one
+# other dish, so no cuisine disappears from the list.
+UK_ONLY = frozenset({
+    "Cheese and pickle sandwich",
+    "Cheesy chips",
+    "Chip butty",
+    "Cheese and onion pasty",
+    "Cheese toastie",
+    "Pie and chips",
+    "Full English breakfast",
+    "Steak and ale pie with mash",
+    "Mince and onion pie with gravy",
+    "Sunday roast",
+    "Sausage and mash",
+})
+
 MEAL_FIT = {
     "breakfast": {
         "Full English breakfast", "Pancakes with maple syrup", "Avocado toast with egg", "Cheese toastie",

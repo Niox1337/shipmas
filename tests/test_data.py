@@ -9,7 +9,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from blind_bite import bot, places, understand
-from blind_bite.dishes import ALIASES, CUISINES, canonical
+from blind_bite.dishes import ALIASES, CUISINES, UK_ONLY, canonical
 from blind_bite.photos import PHOTOS
 from blind_bite.recommend import allowed, choose, learn_pick, new_prefs
 from blind_bite.understand import ALLERGENS, keywords
@@ -526,6 +526,33 @@ class Conversation(unittest.TestCase):
         self.assertEqual(wishes.address, "Covent Garden")
         self.assertEqual(wishes.budget, 2)
         self.assertTrue(wishes.spicy)
+
+    def test_a_british_address_keeps_the_british_dishes(self):
+        self.nearby.return_value = [place("Cod Plaice", ("fish_and_chips",))]
+        self.send("Soho, London")
+        names = [item["dish"] for item in self.state["session"]["shown"]]
+        self.assertIn("Chip butty", names)
+
+    def test_an_address_abroad_drops_the_british_dishes_and_says_why(self):
+        self.enterContext(mock.patch.object(places, "geocode", return_value=(30.2672, -97.7431, "Downtown Austin, Texas")))
+        self.nearby.return_value = [place("Cod Plaice", ("fish_and_chips",))]
+        bubble = self.send("Austin, Texas")
+        names = [item["dish"] for item in self.state["session"]["shown"]]
+        self.assertTrue(names)
+        self.assertFalse(set(names) & UK_ONLY)
+        self.assertIn(bot.CREDIT_ABROAD, bubble)
+        self.assertNotIn("Photos show typical dishes", bubble)
+
+    def test_every_cuisine_still_has_a_dish_outside_britain(self):
+        names = {dish.name for dishes in CUISINES.values() for dish in dishes}
+        self.assertLessEqual(UK_ONLY, names)
+        for cuisine, dishes in CUISINES.items():
+            with self.subTest(cuisine=cuisine):
+                self.assertTrue([d for d in dishes if d.name not in UK_ONLY])
+
+    def test_britain_is_the_area_the_food_agency_covers(self):
+        self.assertTrue(places.in_britain(*LONDON))
+        self.assertFalse(places.in_britain(30.2672, -97.7431))
 
 
 if __name__ == "__main__":

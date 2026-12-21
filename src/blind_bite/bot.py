@@ -72,6 +72,10 @@ NOT_FOUND = "I couldn’t find that address. Check the spelling and add the city
 CREDIT = (
     'Photos show typical dishes. Type "list" for their names. '
 )
+# Abroad the photos are a sample of the cuisine, not of the kitchen, so say that instead.
+CREDIT_ABROAD = (
+    'Photos show a typical dish for each cuisine, not that kitchen\'s menu. Type "list" for their names. '
+)
 ENJOY = "Enjoy your meal! Tell me how it was afterwards."
 
 
@@ -409,11 +413,16 @@ async def _reply(text: str, state: dict, notify) -> str:
 
     learn_complaints(prefs, wishes.too_far, wishes.too_expensive)
     daypart = None
+    british = True
     if session.get("origin"):
         daypart = await asyncio.to_thread(osm.daypart, *session["origin"])
+        british = osm.in_britain(*session["origin"])
     label = " ".join(part for part in (session.get("label", ""), session.get("found", "")) if part)
     for _ in range(HYGIENE_ROUNDS):
-        picks = choose(session["places"], session["seen"] + session.setdefault("poor", []), prefs, session, label, now, daypart)
+        picks = choose(
+            session["places"], session["seen"] + session.setdefault("poor", []),
+            prefs, session, label, now, daypart, uk_menu=british,
+        )
         poor = await _poor_hygiene(session["places"], picks)
         if not poor:
             break
@@ -436,7 +445,7 @@ async def _reply(text: str, state: dict, notify) -> str:
     if safety := _safety(prefs, session.get("unchecked", ())):
         lines.append(safety)
     if not prefs["credit_shown"]:
-        lines.append(CREDIT)
+        lines.append(CREDIT if british else CREDIT_ABROAD)
         prefs["credit_shown"] = True
     if rated:
         lines[0] = "Rating saved. " + lines[0]
