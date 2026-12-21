@@ -17,6 +17,7 @@ I'm at Covent Garden, London. Something warm, not too expensive
 - Reveals the restaurant after the pick, with the walking time, a button for walking directions, its official food hygiene rating when one can be matched and a Google Maps photo when a key is set.
 - Understands free text such as "anything but sushi" or "I've got a cold and want something soothing".
 - Leaves out closed places, dishes that break a vegetarian, vegan or halal diet and dishes that typically contain your allergens.
+- Puts **Spicier**, **Cheaper** and **Other dishes** buttons under the photos, so you can steer without typing.
 - Learns your taste, and shows or deletes it whenever you ask.
 
 If the photos do not appear, type `list` for the dish names and reply with a number.

@@ -49,7 +49,7 @@ PICK = re.compile(
     r"([1-6]|first|second|third|fourth|fifth|sixth|one|two|three|four|five|six)(?:\s+one)?\s*(?:please|pls|thanks|thank you)?\W*$"
 )
 CARD_PICK = re.compile(r"\bdish[_ ]number\b\W*(?:is\W+)?([1-6])\b", re.I)
-CARD_ACTION = re.compile(r"\b(more_dishes|walking_directions)\b", re.I)
+CARD_ACTION = re.compile(r"\b(more_dishes|walking_directions|spicier|cheaper)\b", re.I)
 CARD_ROUND = re.compile(r"\bround[_ ]id\b\W*(?:is\W+)?(\w+)", re.I)
 
 INTRO = (
@@ -108,8 +108,9 @@ def _button(session: dict, label: str, redirect: str | None = None, **selection)
     return {"type": "button", "label": label, "action": action, "primary": bool(redirect)}
 
 
-def _card(session: dict, children: list) -> dict:
-    return {"root": _group([*children, _button(session, "Other dishes", action="more_dishes")])}
+def _card(session: dict, children: list, *tweaks: dict) -> dict:
+    more = _button(session, "Other dishes", action="more_dishes")
+    return {"root": _group([*children, _group([*tweaks, more], "row") if tweaks else more])}
 
 
 def _choices(session: dict) -> dict:
@@ -121,7 +122,9 @@ def _choices(session: dict) -> dict:
         for n, item in enumerate(session["shown"], 1)
     ]
     width = 2 if len(cells) == 4 else 3
-    return _card(session, [_group(cells[i:i + width], "row") for i in range(0, len(cells), width)])
+    rows = [_group(cells[i:i + width], "row") for i in range(0, len(cells), width)]
+    tweaks = [_button(session, label, action=label.lower()) for label in ("Spicier", "Cheaper")]
+    return _card(session, rows, *tweaks)
 
 
 def _card_choice(text: str, session: dict | None) -> str | None:
@@ -151,6 +154,8 @@ def _card_choice(text: str, session: dict | None) -> str | None:
         return "more"
     if action == "walking_directions":
         return "directions"
+    if action in ("spicier", "cheaper"):
+        return action
     if re.fullmatch("[1-6]", number) and int(number) <= len(session["shown"]):
         return number
     return ""
@@ -305,7 +310,8 @@ async def _reply(text: str, state: dict, notify) -> str:
         return OLD_CARD
     if choice == "directions":
         return ENJOY
-    text = choice or text
+    tweak = choice if choice in ("spicier", "cheaper") else None
+    text = "more" if tweak else choice or text
     low = text.lower()
     if FORGET.match(low):
         state.clear()
@@ -339,6 +345,10 @@ async def _reply(text: str, state: dict, notify) -> str:
 
     is_more = bool(MORE.match(low))
     wishes = keywords(text) if is_more else await understand(text)
+    if tweak == "spicier":
+        wishes.spicy = True
+    elif tweak == "cheaper":
+        wishes.too_expensive = True
     rated = (learn_rating(prefs, wishes.rating) or "") if wishes.rating else ""
     save_preferences(prefs, wishes.likes, wishes.avoids, wishes.diets, wishes.allergies, wishes.ingredients)
     prefs["allergy_mentioned"] = prefs["allergy_mentioned"] or wishes.allergy_mentioned

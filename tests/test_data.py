@@ -349,9 +349,10 @@ class Conversation(unittest.TestCase):
             self.nearby.return_value = [place(f"Secret {c}", (c,)) for c in cuisines[:sum(sizes)]]
             bubble = self.send("10 Example Street, London")
             self.assertIn("near 10 Example Street, London", bubble)
-            *rows, more = self.children()
+            *rows, tools = self.children()
             self.assertEqual([len(row["children"]) for row in rows], sizes)
-            self.assertEqual(more["action"]["selection"]["action"], "more_dishes")
+            actions = [button["action"]["selection"]["action"] for button in tools["children"]]
+            self.assertEqual(actions, ["spicier", "cheaper", "more_dishes"])
             session = self.state["session"]
             cells = [cell for row in rows for cell in row["children"]]
             names = [item["dish"] for item in session["shown"]]
@@ -384,7 +385,8 @@ class Conversation(unittest.TestCase):
     def test_taps_are_bound_to_the_round_even_when_the_dish_is_the_same(self):
         self.nearby.return_value = [place("Secret", ("sushi",))]
         self.send("Soho, London")
-        row, more = self.children()
+        row, tools = self.children()
+        more = tools["children"][-1]
         pick = row["children"][0]["children"][1]["action"]["selection"]
         prose = f"I chose dish_number 1 with round_id {pick['round_id']}."
         messages = [pick, {"selection": pick, "approved": True}, prose]
@@ -394,6 +396,17 @@ class Conversation(unittest.TestCase):
         for message in [*messages, more["action"]["selection"], {"dish_number": "1"}]:
             self.assertEqual(self.send(message), bot.OLD_CARD)
             self.assertFalse(self.state["session"]["picked"])
+
+    def test_buttons_make_the_next_round_spicier_or_cheaper(self):
+        self.nearby.return_value = [place(f"Grill {n}") for n in range(12)]
+        self.send("Soho, London")
+        spicier, cheaper, _ = self.children()[-1]["children"]
+        self.assertIn("Pick a photo", self.send(spicier["action"]["selection"]))
+        self.assertTrue(self.state["session"]["spicy"])
+        cheaper = self.children()[-1]["children"][1]
+        self.send(cheaper["action"]["selection"])
+        self.assertEqual(self.state["session"]["budget"], 2)
+        self.assertEqual(self.send(spicier["action"]["selection"]), bot.OLD_CARD)
 
     def test_an_amount_sets_the_budget_and_stays_out_of_the_address(self):
         wishes = keywords("Spicy lunch near Covent Garden for about $15")
