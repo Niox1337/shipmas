@@ -356,7 +356,7 @@ class Conversation(unittest.TestCase):
             *rows, tools = self.children()
             self.assertEqual([len(row["children"]) for row in rows], sizes)
             actions = [button["action"]["selection"]["action"] for button in tools["children"]]
-            self.assertEqual(actions, ["spicier", "cheaper", "more_dishes"])
+            self.assertEqual(actions, ["spicier", "cheaper", "more_dishes", "show_names"])
             session = self.state["session"]
             cells = [cell for row in rows for cell in row["children"]]
             names = [item["dish"] for item in session["shown"]]
@@ -404,7 +404,7 @@ class Conversation(unittest.TestCase):
     def test_buttons_make_the_next_round_spicier_or_cheaper(self):
         self.nearby.return_value = [place(f"Grill {n}") for n in range(12)]
         self.send("Soho, London")
-        spicier, cheaper, _ = self.children()[-1]["children"]
+        spicier, cheaper, _, _ = self.children()[-1]["children"]
         self.assertIn("Pick a photo", self.send(spicier["action"]["selection"]))
         self.assertTrue(self.state["session"]["spicy"])
         cheaper = self.children()[-1]["children"][1]
@@ -517,6 +517,45 @@ class Conversation(unittest.TestCase):
         with mock.patch.object(bot, "_reply", quick):
             asyncio.run(bot.reply("hello", {}, note))
         self.assertEqual(heard, [])
+
+    def test_a_started_search_says_so_only_if_the_answer_is_not_ready(self):
+        async def note(text, heard):
+            heard.append(text)
+
+        async def search(text, state, notify):
+            await notify("Looking nearby…")
+            await asyncio.sleep(0.1)
+            return "done"
+
+        heard = []
+        with mock.patch.object(bot, "_reply", search), \
+                mock.patch.object(bot, "EARLY_ACK_SECONDS", 0.02), \
+                mock.patch.object(bot, "SLOW_ACK_SECONDS", 5):
+            asyncio.run(bot.reply("hello", {}, lambda text: note(text, heard)))
+        self.assertEqual(heard, ["Looking nearby…"])
+
+        heard = []
+
+        async def fast(text, state, notify):
+            await notify("Looking nearby…")
+            return "done"
+
+        with mock.patch.object(bot, "_reply", fast):
+            asyncio.run(bot.reply("hello", {}, lambda text: note(text, heard)))
+        self.assertEqual(heard, [])
+
+    def test_the_show_names_button_lists_the_dishes_and_keeps_the_round(self):
+        self.nearby.return_value = [place(f"Secret {c}", (c,)) for c in ("thai", "pizza")]
+        self.send("Soho, London")
+        names = [item["dish"] for item in self.state["session"]["shown"]]
+        button = self.children()[-1]["children"][-1]
+        self.assertEqual(button["label"], "Show names")
+        round_id = button["action"]["selection"]["round_id"]
+        self.assertEqual(
+            self.send(button["action"]["selection"]),
+            "\n".join(f"{n}. {name}" for n, name in enumerate(names, 1)),
+        )
+        self.assertIn("Secret", self.send({"dish_number": "1", "round_id": round_id}))
 
     def test_a_wish_the_model_missed_survives(self):
         empty = {"address": None, "budget": None, "spicy": None, "warm": None, "light": None}

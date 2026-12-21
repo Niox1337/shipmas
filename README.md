@@ -17,10 +17,10 @@ I'm at Covent Garden, London. Something warm, not too expensive
 - Reveals the restaurant after the pick, with the walking time, a button for walking directions, its official food hygiene rating when one can be matched and a Google Maps photo when a key is set.
 - Understands free text such as "anything but sushi" or "I've got a cold and want something soothing".
 - Leaves out closed places, places with a food hygiene rating of 0 to 2, dishes that break a vegetarian, vegan or halal diet and dishes that typically contain your allergens.
-- Puts **Spicier**, **Cheaper** and **Other dishes** buttons under the photos, so you can steer without typing.
+- Puts **Spicier**, **Cheaper**, **Other dishes** and **Show names** buttons under the photos, so you can steer without typing.
 - Learns your taste, and shows or deletes it whenever you ask.
 
-If the photos do not appear, type `list` for the dish names and reply with a number.
+If the photos do not appear, tap **Show names** for the dish names and reply with a number. Typing `list` does the same.
 
 ## What you can say
 
@@ -51,8 +51,8 @@ If the photos do not appear, type `list` for the dish names and reply with a num
 - The search keeps up to 100 nearby places. Walking time uses straight-line distance multiplied by 1.3 at 80 metres per minute. Actual routes vary. Places marked closed on arrival or during a 45-minute meal are excluded. If hours are unknown, the reveal tells you to check.
 - Vegetarian and vegan filters use typical ingredients. Halal requires a place tagged `diet:halal=yes` or `diet:halal=only` and a dish without pork. Kosher and pescatarian requests cannot be checked.
 - Allergy screening covers celery, dairy, egg, fish, gluten, lupin, molluscs, mustard, tree nuts, peanuts, sesame, shellfish, soy and sulphites. Other allergies are unchecked. No dish in the current set lists lupin.
-- Both optional lookups require a name score of at least 0.88 within 120 metres of the mapped restaurant. A close match can still be wrong. Only numeric Food Standards Agency (FSA) ratings from 0 to 5 appear. A missing match or failed lookup leaves out that item, and outside Britain no FSA call is made.
-- One answer is capped at 14 seconds. If nothing has been sent after 2.5 seconds, a short line says it is still checking, and a timeout ends with a message asking to try again.
+- Both optional lookups require a name score of at least 0.88 within 120 metres of the mapped restaurant. A close match can still be wrong. Only numeric Food Standards Agency (FSA) ratings from 0 to 5 appear. A missing match or failed lookup leaves out that item, and outside Britain no FSA call is made. About two of every three restaurants in central London could be matched to an FSA record in testing, so some reveals show no rating.
+- One answer is capped at 14 seconds. A note that a search has started appears only if the answer is not ready within 1.2 seconds, and if nothing has been sent after 2.5 seconds a short line says it is still checking. A timeout ends with a message asking to try again.
 
 ## How the ranking works
 

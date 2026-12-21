@@ -31,6 +31,8 @@ DEADLINE_SECONDS = 14
 NOTIFY_SECONDS = 3
 SLOW_ACK_SECONDS = 2.5
 SLOW_ACK = "Still checking…"
+# The note that a search has started waits this long, so a fast search answers without it.
+EARLY_ACK_SECONDS = 1.2
 MEAL_QUESTION_AFTER_SECONDS = 3600
 MAX_PLACES = 100
 POOR_HYGIENE = 2
@@ -53,7 +55,7 @@ PICK = re.compile(
     r"([1-6]|first|second|third|fourth|fifth|sixth|one|two|three|four|five|six)(?:\s+one)?\s*(?:please|pls|thanks|thank you)?\W*$"
 )
 CARD_PICK = re.compile(r"\bdish[_ ]number\b\W*(?:is\W+)?([1-6])\b", re.I)
-CARD_ACTION = re.compile(r"\b(more_dishes|walking_directions|spicier|cheaper)\b", re.I)
+CARD_ACTION = re.compile(r"\b(more_dishes|walking_directions|show_names|spicier|cheaper)\b", re.I)
 CARD_ROUND = re.compile(r"\bround[_ ]id\b\W*(?:is\W+)?(\w+)", re.I)
 
 INTRO = (
@@ -70,11 +72,11 @@ HOW_TO_SAVE = 'Try "my home is 10 Example Street, London".'
 MAP_DOWN = "Maps are unavailable. Please try again."
 NOT_FOUND = "I couldn’t find that address. Check the spelling and add the city."
 CREDIT = (
-    'Photos show typical dishes. Type "list" for their names. '
+    'Photos show typical dishes. Tap "Show names" for their names. '
 )
 # Abroad the photos are a sample of the cuisine, not of the kitchen, so say that instead.
 CREDIT_ABROAD = (
-    'Photos show a typical dish for each cuisine, not that kitchen\'s menu. Type "list" for their names. '
+    'Photos show a typical dish for each cuisine, not that kitchen\'s menu. Tap "Show names" for their names. '
 )
 ENJOY = "Enjoy your meal! Tell me how it was afterwards."
 
@@ -118,7 +120,11 @@ def _button(session: dict, label: str, redirect: str | None = None, **selection)
 
 def _card(session: dict, children: list, *tweaks: dict) -> dict:
     more = _button(session, "Other dishes", action="more_dishes")
-    return {"root": _group([*children, _group([*tweaks, more], "row") if tweaks else more])}
+    if not tweaks:
+        return {"root": _group([*children, more])}
+    # The photo round also offers the names, because a typed "list" is easy to miss.
+    names = _button(session, "Show names", action="show_names")
+    return {"root": _group([*children, _group([*tweaks, more, names], "row")])}
 
 
 def _choices(session: dict) -> dict:
@@ -160,6 +166,8 @@ def _card_choice(text: str, session: dict | None) -> str | None:
         return ""
     if action == "more_dishes":
         return "more"
+    if action == "show_names":
+        return "list"
     if action == "walking_directions":
         return "directions"
     if action in ("spicier", "cheaper"):
@@ -249,11 +257,13 @@ def _remember(holder: dict, wishes: Wishes) -> None:
             holder.pop(key, None)
 
 
-async def _notify(notify, text: str) -> None:
-    """Send an early message. A failure is ignored so that the reply is never lost."""
+async def _notify(notify, text: str, delay: float = 0) -> None:
+    """Send an early message, after a delay if asked. A failure is ignored so the reply is never lost."""
     if notify is None:
         return
     try:
+        if delay:
+            await asyncio.sleep(delay)
         await asyncio.wait_for(notify(text), NOTIFY_SECONDS)
     except Exception:
         pass
@@ -499,11 +509,20 @@ async def reply(text: str, state: dict, notify=None) -> str:
     Choices and reveals leave their card in state["card"].
     """
     heard = False
+    pending = set()
 
     async def say(early: str) -> None:
         nonlocal heard
         heard = True
         await _notify(notify, early)
+
+    async def say_soon(early: str) -> None:
+        """Start the early note a beat later, so a fast answer keeps one clean bubble."""
+        nonlocal heard
+        heard = True
+        task = asyncio.create_task(_notify(notify, early, EARLY_ACK_SECONDS))
+        pending.add(task)
+        task.add_done_callback(pending.discard)
 
     async def watchdog() -> None:
         await asyncio.sleep(SLOW_ACK_SECONDS)
@@ -513,10 +532,12 @@ async def reply(text: str, state: dict, notify=None) -> str:
     task = asyncio.create_task(watchdog()) if notify is not None else None
     try:
         return await asyncio.wait_for(
-            _reply(text, state, say if notify is not None else None), DEADLINE_SECONDS
+            _reply(text, state, say_soon if notify is not None else None), DEADLINE_SECONDS
         )
     except asyncio.TimeoutError:
         return TIMEOUT
     finally:
         if task is not None:
             task.cancel()
+        for early in list(pending):
+            early.cancel()
