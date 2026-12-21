@@ -338,6 +338,9 @@ class Conversation(unittest.TestCase):
     def children(self):
         return self.state["card"]["root"]["children"]
 
+    def buttons(self):
+        return [button for row in self.children()[-2:] for button in row["children"]]
+
     def test_only_photographed_dishes_are_scored_and_photos_never_repeat(self):
         pool = [place(f"Grill {n}") for n in range(6)]
         first, second = CUISINES["turkish"][:2]
@@ -353,10 +356,11 @@ class Conversation(unittest.TestCase):
             self.nearby.return_value = [place(f"Secret {c}", (c,)) for c in cuisines[:sum(sizes)]]
             bubble = self.send("10 Example Street, London")
             self.assertIn("near 10 Example Street, London", bubble)
-            *rows, tools = self.children()
+            rows = self.children()[:-2]
             self.assertEqual([len(row["children"]) for row in rows], sizes)
-            actions = [button["action"]["selection"]["action"] for button in tools["children"]]
+            actions = [button["action"]["selection"]["action"] for button in self.buttons()]
             self.assertEqual(actions, ["spicier", "cheaper", "more_dishes", "show_names"])
+            self.assertEqual([len(row["children"]) for row in self.children()[-2:]], [2, 2])
             session = self.state["session"]
             cells = [cell for row in rows for cell in row["children"]]
             names = [item["dish"] for item in session["shown"]]
@@ -389,8 +393,8 @@ class Conversation(unittest.TestCase):
     def test_taps_are_bound_to_the_round_even_when_the_dish_is_the_same(self):
         self.nearby.return_value = [place("Secret", ("sushi",))]
         self.send("Soho, London")
-        row, tools = self.children()
-        more = tools["children"][-1]
+        row = self.children()[0]
+        more = self.buttons()[2]
         pick = row["children"][0]["children"][1]["action"]["selection"]
         prose = f"I chose dish_number 1 with round_id {pick['round_id']}."
         messages = [pick, {"selection": pick, "approved": True}, prose]
@@ -404,10 +408,10 @@ class Conversation(unittest.TestCase):
     def test_buttons_make_the_next_round_spicier_or_cheaper(self):
         self.nearby.return_value = [place(f"Grill {n}") for n in range(12)]
         self.send("Soho, London")
-        spicier, cheaper, _, _ = self.children()[-1]["children"]
+        spicier, cheaper, _, _ = self.buttons()
         self.assertIn("Pick a photo", self.send(spicier["action"]["selection"]))
         self.assertTrue(self.state["session"]["spicy"])
-        cheaper = self.children()[-1]["children"][1]
+        cheaper = self.buttons()[1]
         self.send(cheaper["action"]["selection"])
         self.assertEqual(self.state["session"]["budget"], 2)
         self.assertEqual(self.send(spicier["action"]["selection"]), bot.OLD_CARD)
@@ -548,7 +552,7 @@ class Conversation(unittest.TestCase):
         self.nearby.return_value = [place(f"Secret {c}", (c,)) for c in ("thai", "pizza")]
         self.send("Soho, London")
         names = [item["dish"] for item in self.state["session"]["shown"]]
-        button = self.children()[-1]["children"][-1]
+        button = self.buttons()[-1]
         self.assertEqual(button["label"], "Show names")
         round_id = button["action"]["selection"]["round_id"]
         self.assertEqual(

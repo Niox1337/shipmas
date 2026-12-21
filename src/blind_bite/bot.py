@@ -124,7 +124,8 @@ def _card(session: dict, children: list, *tweaks: dict) -> dict:
         return {"root": _group([*children, more])}
     # The photo round also offers the names, because a typed "list" is easy to miss.
     names = _button(session, "Show names", action="show_names")
-    return {"root": _group([*children, _group([*tweaks, more, names], "row")])}
+    # Two buttons per row keep the labels on one line on a narrow phone screen.
+    return {"root": _group([*children, _group(list(tweaks), "row"), _group([more, names], "row")])}
 
 
 def _choices(session: dict) -> dict:
