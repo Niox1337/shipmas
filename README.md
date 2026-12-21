@@ -34,6 +34,7 @@ If the photos do not appear, type `list` for the dish names and reply with a num
 | `1` to `6` | Reveals the place behind that photo in the current round |
 | `more` | Looks for other dishes at places you have not seen in this search |
 | `too far`, `too expensive` | Gives distance or price more weight |
+| `about £15`, `under $10` | Sets the budget. Up to 12 is cheap, up to 25 is moderate |
 | `anything but sushi` | Avoids sushi for this meal |
 | `I hate sushi`, `I love Thai` | Remembers a preference for later meals |
 | `I'm vegan`, `I'm allergic to peanuts` | Saves a diet or allergy and screens typical dishes |

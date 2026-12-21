@@ -395,6 +395,13 @@ class Conversation(unittest.TestCase):
             self.assertEqual(self.send(message), bot.OLD_CARD)
             self.assertFalse(self.state["session"]["picked"])
 
+    def test_an_amount_sets_the_budget_and_stays_out_of_the_address(self):
+        wishes = keywords("Spicy lunch near Covent Garden for about $15")
+        self.assertEqual((wishes.address, wishes.budget, wishes.spicy), ("Covent Garden", 2, True))
+        wishes = keywords("I'm at 10 Example Street, London, under £10")
+        self.assertEqual((wishes.address, wishes.budget), ("10 Example Street, London", 1))
+        self.assertEqual(keywords("Soho, London. Treat me, 40 pounds").budget, 3)
+
     def test_a_wished_cuisine_without_a_match_is_named(self):
         with mock.patch.dict(PHOTOS, {d.name: PHOTOS[d.name] for d in CUISINES["turkish"] if d.name in PHOTOS}, clear=True):
             self.nearby.return_value = [place("Alpha Grill"), place("Beta", ("persian",))]
